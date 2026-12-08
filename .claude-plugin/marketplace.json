@@ -8,7 +8,7 @@
     {
       "name": "hecpack",
       "source": "./",
-      "description": "Task triage, architect and thinker agents, per-task rule injection, handoff across compactions; /hecpack:init guided setup, /hecpack:preview dry run, /hecpack:metrics before/after."
+      "description": "Task triage, builder and reviewer agents, thinker and design agents, per-task rule injection, a backlog, handoff across compactions; /hecpack:init guided setup, /hecpack:preview dry run, /hecpack:slice-review batch review, /hecpack:metrics before/after."
     }
   ]
 }

@@ -65,6 +65,16 @@ pre .h { color: var(--muted); }
 .cmd code { flex: 1; min-width: 0; font: 13px var(--mono); background: var(--bg); padding: 8px 10px; border-radius: 8px; overflow-x: auto; white-space: nowrap; }
 .cmd button { border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 8px; padding: 6px 10px; cursor: pointer; font: inherit; font-size: 13px; }
 .label { font-size: 13px; color: var(--muted); margin: 12px 0 6px; }
+.conflict { border-top: 1px solid var(--line); padding: 12px 0; }
+.conflict:first-of-type { border-top: 0; }
+.conflict h3 { font-size: 15px; margin: 0 0 4px; display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+.badge.clash { background: var(--warn); color: var(--warn-text); }
+.badge.together { background: var(--add); color: var(--add-text); }
+.items { list-style: none; margin: 6px 0 0; padding: 0; }
+.items li { padding: 3px 0; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
+.items .who { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+.items .what { color: var(--muted); font-size: 13px; flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+.items label { font-size: 13px; white-space: nowrap; }
 .label:first-child { margin-top: 0; }
 @media (max-width: 720px) { .hide-sm { display: none; } td, th { padding: 8px 4px; } .chip { white-space: normal; } }
 </style>
@@ -73,54 +83,19 @@ pre .h { color: var(--muted); }
 <main id="app"></main>
 <script>
 const REPORT = /*__REPORT__*/null;
-const T = {
-  en: {
-    nothing: 'Nothing in the project was changed. This page shows what /init would set up.',
-    level: 'Level', warnings: 'Before you set it up', techs: 'Found in this project', tech: 'Technology',
-    found: 'Found by', sources: 'Rules and know-how from', validation: 'Validation commands', none: 'none found',
-    files: 'Files /init would write', commands: 'Commands', rerun: 'Preview again with this selection',
-    install: 'Install the plugins you ticked', tryit: 'Try it in a throwaway copy of the project',
-    nothingToInstall: 'Tick a plugin above to get its install command.', copy: 'Copy', copied: 'Copied',
-    planned: 'planned', on: 'on', official: 'official', community: 'community', toWrite: 'to write',
-    docsOff: 'not set up', create: 'create', update: 'update', same: 'no change',
-    lite: 'Lite', standard: 'Standard', deep: 'Deep', existing: 'Claude setup already here',
-    recommended: 'recommended', docs: 'Rules already in this project', docsNote: '/hecpack:init reads these and tells you what to carry over and what conflicts with hecpack; nothing is replaced without your word.',
-    topics: 'touches', optional: 'optional', modules: 'Optional modules',
-    info: {}, warn: {},
-  },
-  ru: {
-    nothing: 'В проекте ничего не изменено. Здесь видно, что настроил бы /init.',
-    level: 'Уровень', warnings: 'Перед установкой', techs: 'Найдено в проекте', tech: 'Технология',
-    found: 'Где найдено', sources: 'Правила и знания из', validation: 'Команды проверки', none: 'не найдены',
-    files: 'Файлы, которые запишет /init', commands: 'Команды', rerun: 'Повторить предпросмотр с этим выбором',
-    install: 'Установить отмеченные плагины', tryit: 'Попробовать на одноразовой копии проекта',
-    nothingToInstall: 'Отметь плагин выше, и здесь появится команда установки.', copy: 'Копировать', copied: 'Скопировано',
-    planned: 'в планах', on: 'включён', official: 'официальный', community: 'сообщество', toWrite: 'напишет /init',
-    docsOff: 'не подключён', create: 'новый', update: 'изменение', same: 'без изменений',
-    lite: 'Лёгкий', standard: 'Стандарт', deep: 'Глубокий', existing: 'Настройка Claude, которая уже есть',
-    recommended: 'рекомендуем', docs: 'Правила, которые уже есть в проекте', docsNote: '/hecpack:init прочитает их и скажет, что перенести, а что конфликтует с hecpack; без вашего слова ничего не заменяется.',
-    topics: 'затрагивает', optional: 'по желанию', modules: 'Дополнительно',
-    info: {
-      lite: 'Правила сессии, триаж, стек и команды проверки; агент checker.',
-      standard: 'Лёгкий плюс цикл архитектора (анализ перед задачей M, ревью после каждой), thinker и карта проекта.',
-      deep: 'Стандарт плюс цепочка чатов, подсессии с координатором и ограничение моделей по агентам.',
-    },
-    warn: {
-      hooks: 'В проекте уже есть свои хуки на старт сессии, промпт и запуск субагента. С hecpack сработают оба набора, и правила могут загрузиться дважды: оставь один источник на каждое правило.',
-      agents: 'В проекте есть свои агенты architect, checker или thinker. У hecpack они называются hecpack:architect, hecpack:thinker, hecpack:checker, и в брифе нужно называть, какой из них имеется в виду.',
-      existing: 'hecpack здесь уже настроен; дифф сравнивает с текущими файлами.',
-    },
-  },
-};
-const t = T[REPORT.lang] || T.en;
-document.documentElement.lang = REPORT.lang;
+// The strings in the user's language, from scripts/i18n/en.json and the translation in the data folder.
+const L = /*__STRINGS__*/null;
+const t = L.strings;
+document.title = t.title;
 const state = {
   level: REPORT.selection.level,
   techs: new Set(REPORT.selection.techs),
   plugins: new Set(REPORT.techs.flatMap((tech) => tech.sources)
     .filter((s) => s.kind === 'plugin' && s.primary && s.tier === 'official' && !s.enabled).map((s) => s.id)),
   modules: new Set(),
+  without: new Set(REPORT.selection.without ?? []),
 };
+const fill = (text, values = {}) => String(text).replace(/\{(\w+)\}/g, (_, key) => values?.[key] ?? '');
 const esc = (text) => String(text ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 const chip = (source) => {
@@ -143,12 +118,48 @@ const commands = () => {
   const picked = all.filter((id) => state.techs.has(id));
   const techArg = picked.length === all.length ? '' : ` --techs ${picked.join(',')}`;
   const moduleArg = state.modules.size ? ` --modules ${[...state.modules].join(',')}` : '';
-  const rerun = `/hecpack:preview --level ${state.level}${techArg}`;
+  const withoutArg = state.without.size ? ` --without ${[...state.without].map((id) => id.replace(/^hecpack:/, '')).join(',')}` : '';
+  const rerun = `/hecpack:preview --level ${state.level}${techArg}${withoutArg}`;
   const installs = [...state.plugins].map((id) => `claude plugin install ${id}`);
-  return { rerun, installs, tryit: `${rerun} --try`, init: `/hecpack:init --level ${state.level}${techArg}${moduleArg}` };
+  return { rerun, installs, tryit: `${rerun} --try`, init: `/hecpack:init --level ${state.level}${techArg}${moduleArg}${withoutArg}` };
 };
 
 const cmd = (text) => `<div class="cmd"><code>${esc(text)}</code><button data-copy="${esc(text)}">${t.copy}</button></div>`;
+
+const OPTIONAL = ['designer', 'e2e-runner'];
+const plural = new Intl.PluralRules(L.lang);
+const count = (forms, n) => fill(forms[plural.select(n)] ?? forms.other, { n: n.toLocaleString(L.lang) });
+const counts = (byType) => Object.entries(byType ?? {}).map(([type, n]) => (t.count[type] ? count(t.count[type], n) : `${n} ${type}`)).join(' · ');
+
+const conflictHtml = (conflict) => {
+  const title = fill(t.titles[conflict.kind], { role: t.roles[conflict.role] ?? conflict.role, event: conflict.event, name: conflict.name });
+  const named = conflict.kind === 'name' && conflict.withHecpack ? [conflict.name.replace(/^agent:/, '')] : conflict.sameName ?? [];
+  const hint = [conflict.kind === 'name' && conflict.withHecpack ? '' : t.hints[`${conflict.kind}-${conflict.severity}`], ...named.map((name) => fill(t.hints['name-hecpack'], { name }))].filter(Boolean).join(' ');
+  const item = (it) => {
+    const optional = it.source === 'hecpack' && it.type === 'agent' && OPTIONAL.includes(it.name);
+    const id = `hecpack:${it.name}`;
+    const box = optional ? `<label><input type="checkbox" data-without="${esc(id)}" ${state.without.has(id) ? 'checked' : ''}> ${t.leaveOut}</label>` : '';
+    return `<li class="${optional && state.without.has(id) ? 'off' : ''}"><span class="who">${esc(it.source)} · ${esc(t.types[it.type] ?? it.type)} · <b>${esc(it.name)}</b></span><span class="what">${esc(it.description)}</span>${it.usedBy ? `<span class="tag">${esc(fill(t.usedBy, { agent: it.usedBy }))}</span>` : ''}${box}</li>`;
+  };
+  return `<div class="conflict">
+    <h3><span class="badge ${conflict.severity}">${t[conflict.severity]}</span>${esc(title)}${conflict.withHecpack ? ` <span class="tag">${t.withHecpack}</span>` : ''}</h3>
+    <div class="note">${esc(hint ?? '')}</div>
+    <ul class="items">${conflict.items.map(item).join('')}</ul>
+  </div>`;
+};
+
+const auditHtml = (audit) => {
+  if (!audit) return '';
+  const local = ['user', 'project'].map((who) => (counts(audit.local?.[who]) ? `${t[who]}: ${counts(audit.local[who])}` : '')).filter(Boolean);
+  return `<section>
+    <h2>${t.installed}</h2>
+    <p class="note">${t.installedNote}</p>
+    ${audit.plugins.length ? `<div class="label">${t.plugins}</div><div class="chips">${audit.plugins.map((p) => `<span class="chip ${p.enabled ? '' : 'off'}" title="${esc(p.description)}">${esc(p.name)} <span class="tag">${p.enabled ? esc(counts(p.counts)) : t.off}</span></span>`).join('')}</div>` : ''}
+    ${local.length ? `<div class="label">${t.yours}</div><div class="note">${local.map(esc).join('; ')}</div>` : ''}
+    <div class="label"></div>
+    ${audit.conflicts.length ? audit.conflicts.map(conflictHtml).join('') : `<p class="note">${t.noConflicts}</p>`}
+  </section>`;
+};
 
 const render = () => {
   const level = REPORT.levels[state.level];
@@ -161,14 +172,14 @@ const render = () => {
   document.getElementById('app').innerHTML = `
     <header>
       <div>
-        <h1>${esc(REPORT.project.name)}<small>hecpack ${esc(REPORT.hecpack)} preview</small></h1>
+        <h1>${esc(REPORT.project.name)}<small>${esc(fill(t.subtitle, { version: REPORT.hecpack }))}</small></h1>
         <div class="sub">${t.nothing}</div>
       </div>
       <div class="levels" role="radiogroup" aria-label="${t.level}">
         ${['lite', 'standard', 'deep'].map((id) => `<button role="radio" aria-checked="${id === state.level}" class="${id === state.level ? 'on' : ''}" data-level="${id}">${t[id]}${id === REPORT.recommended?.level ? ` <span class="tag">${t.recommended}</span>` : ''}</button>`).join('')}
       </div>
     </header>
-    ${REPORT.warnings.length ? `<section><h2>${t.warnings}</h2>${REPORT.warnings.map((w) => `<p class="warn">${esc(t.warn[w.id] ?? w.text)}</p>`).join('')}
+    ${REPORT.warnings.length ? `<section><h2>${t.warnings}</h2>${REPORT.warnings.map((w) => `<p class="warn">${esc(t.warn[w.id] ? fill(t.warn[w.id], w.values) : w.text)}</p>`).join('')}
       ${existing.length ? `<div class="label">${t.existing}</div><div class="chips">${existing.map((e) => `<span class="chip">${esc(e)}</span>`).join('')}</div>` : ''}</section>` : ''}
     <section>
       <h2>${t.techs}</h2>
@@ -177,7 +188,7 @@ const render = () => {
         ${REPORT.techs.map((tech) => `
           <tr class="${state.techs.has(tech.id) ? '' : 'off'}">
             <td><input type="checkbox" data-tech="${esc(tech.id)}" ${state.techs.has(tech.id) ? 'checked' : ''} aria-label="${esc(tech.label)}"></td>
-            <td><div class="tech">${esc(tech.label)}</div><div class="ver">${esc(tech.version ?? '')} <span class="kind">${esc(tech.kind)}</span></div></td>
+            <td><div class="tech">${esc(tech.label)}</div><div class="ver">${esc(tech.version ?? '')} <span class="kind">${esc(t.kinds[tech.kind] ?? tech.kind)}</span></div></td>
             <td class="evidence hide-sm">${tech.evidence.map(esc).join('<br>')}</td>
             <td><div class="chips">${tech.sources.map(chip).join('')}</div></td>
           </tr>`).join('')}
@@ -187,32 +198,33 @@ const render = () => {
       <h2>${t.docs}</h2>
       <p class="note">${t.docsNote}</p>
       <div class="scroll"><table>
-        ${REPORT.docs.map((doc) => `<tr><td><span class="path">${esc(doc.path)}</span> <span class="tag">${esc(doc.kind)}, ${doc.lines} ${REPORT.lang === 'ru' ? 'строк' : 'lines'}</span></td>
+        ${REPORT.docs.map((doc) => `<tr><td><span class="path">${esc(doc.path)}</span> <span class="tag">${esc(t.docKinds[doc.kind] ?? doc.kind)}, ${esc(count(t.lines, doc.lines))}</span></td>
           <td class="note">${doc.headings.slice(0, 6).map(esc).join(' · ')}</td>
-          <td><div class="chips">${doc.topics.map((topic) => `<span class="chip">${esc(topic)}</span>`).join('')}</div></td></tr>`).join('')}
+          <td><div class="chips">${doc.topics.map((topic) => `<span class="chip">${esc(t.topicNames[topic] ?? topic)}</span>`).join('')}</div></td></tr>`).join('')}
       </table></div>
     </section>` : ''}
+    ${auditHtml(REPORT.audit)}
     <section>
       <h2>${t.validation}</h2>
       ${REPORT.validation.length ? REPORT.validation.map((v) => cmd(v.command)).join('') : `<p class="note">${t.none}</p>`}
     </section>
     <section>
       <h2>${t.files}</h2>
-      <p class="levelinfo">${esc(t.info[state.level] ?? level.info)}</p>
+      <p class="levelinfo">${esc(t.info[state.level] ?? level.info)}<br><span class="tag">${esc(fill(t.agents, { list: (level.agents ?? []).filter((agent) => ![...state.without].some((id) => id === agent || (REPORT.leftOutWith?.[id] ?? []).includes(agent))).join(', ') }))}</span></p>
       ${level.files.filter((file) => !file.module || state.modules.has(file.module)).map((file) => `
         <details class="file">
           <summary><span class="badge ${file.action}">${t[file.action]}</span><span class="path">${esc(file.path)}</span>${file.module ? `<span class="tag">${t.optional}: ${esc(file.module)}</span>` : ''}
-            <span class="counts"><span class="a">+${file.added}</span> <span class="d">-${file.removed}</span></span><span class="note">${esc(file.note)}</span></summary>
+            <span class="counts"><span class="a">+${file.added}</span> <span class="d">-${file.removed}</span></span><span class="note">${esc(t.notes[file.id] ?? file.note)}</span></summary>
           <pre>${diffHtml(file.diff)}</pre>
         </details>`).join('')}
     </section>
-    <section>
+    ${Object.keys(REPORT.modules ?? {}).length ? `<section>
       <h2>${t.modules}</h2>
-      <div class="chips">${Object.entries(REPORT.modules ?? {}).map(([id, m]) => `<label class="chip" title="${esc(m.description)}"><input type="checkbox" data-module="${esc(id)}" ${state.modules.has(id) ? 'checked' : ''}>${esc(m.label)}</label>`).join('')}</div>
-    </section>
+      <div class="chips">${Object.entries(REPORT.modules).map(([id, m]) => `<label class="chip" title="${esc(m.description)}"><input type="checkbox" data-module="${esc(id)}" ${state.modules.has(id) ? 'checked' : ''}>${esc(m.label)}</label>`).join('')}</div>
+    </section>` : ''}
     <section>
       <h2>${t.commands}</h2>
-      <div class="label">${REPORT.lang === 'ru' ? 'Настроить проект с этим выбором' : 'Set the project up with this selection'}</div>${cmd(c.init)}
+      <div class="label">${t.initLabel}</div>${cmd(c.init)}
       <div class="label">${t.rerun}</div>${cmd(c.rerun)}
       <div class="label">${t.install}</div>${c.installs.length ? c.installs.map(cmd).join('') : `<p class="note">${t.nothingToInstall}</p>`}
       <div class="label">${t.tryit}</div>${cmd(c.tryit)}
@@ -228,10 +240,10 @@ document.addEventListener('click', (event) => {
   }
 });
 document.addEventListener('change', (event) => {
-  const { tech, plugin, module } = event.target.dataset;
-  const set = tech ? state.techs : plugin ? state.plugins : module ? state.modules : null;
+  const { tech, plugin, module, without } = event.target.dataset;
+  const set = tech ? state.techs : plugin ? state.plugins : module ? state.modules : without ? state.without : null;
   if (!set) return;
-  const id = tech ?? plugin ?? module;
+  const id = tech ?? plugin ?? module ?? without;
   if (event.target.checked) set.add(id); else set.delete(id);
   render();
 });

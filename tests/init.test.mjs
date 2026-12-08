@@ -3,8 +3,9 @@ import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { init, parseArgs } from '../scripts/init.mjs';
+import { run as patterns } from '../scripts/patterns.mjs';
 import { scan } from '../scripts/scan.mjs';
-import { gitSafetySettings, recommendLevel } from '../scripts/lib/plan.mjs';
+import { recommendLevel } from '../scripts/lib/plan.mjs';
 import { detect } from '../scripts/lib/detect.mjs';
 import { catalog, claudeHome, FIXTURES, scratch } from './helpers.mjs';
 
@@ -15,12 +16,16 @@ const copy = (fixture) => {
 };
 
 test('arguments', () => {
-  const args = parseArgs(['--level', 'lite', '--techs', 'react, vite', '--rules=docs/a.md', '--modules', 'git-safety', '--write']);
+  const args = parseArgs(['--level', 'lite', '--techs', 'react, vite', '--rules=docs/a.md', '--modules', 'format-hooks', '--write']);
   assert.equal(args.level, 'lite');
   assert.deepEqual(args.techs, ['react', 'vite']);
   assert.deepEqual(args.rules, ['docs/a.md']);
-  assert.deepEqual(args.modules, ['git-safety']);
+  assert.deepEqual(args.modules, ['format-hooks']);
   assert.equal(args.write, true);
+  assert.deepEqual(args.without, []);
+  assert.deepEqual(parseArgs(['--without', 'designer,e2e-runner']).without, ['hecpack:designer', 'hecpack:e2e-runner']);
+  assert.equal(args.fable, false);
+  assert.equal(parseArgs(['--fable']).fable, true);
   assert.throws(() => parseArgs(['--level', 'huge']));
 });
 
@@ -40,11 +45,10 @@ test('without --write nothing changes and every file has its diff', () => {
 
 test('--write creates the files; a second run keeps an edited generated file and leaves the rest alone', () => {
   const project = copy('ts-vite');
-  const args = { project, claudeHome: claudeHome(), level: 'lite', rules: [], modules: ['git-safety'], write: true, date: '2026-11-03' };
+  const args = { project, claudeHome: claudeHome(), level: 'lite', rules: [], modules: [], write: true, date: '2026-11-03' };
   const first = init(args);
-  assert.deepEqual(first.files.map((file) => file.result), ['written', 'written', 'written', 'written', 'written']);
-  const settings = JSON.parse(readFileSync(join(project, '.claude/settings.json'), 'utf8'));
-  assert.ok(settings.permissions.deny.includes('Bash(git push *)'));
+  assert.deepEqual(first.files.map((file) => file.result), ['written', 'written', 'written', 'written']);
+  assert.ok(!existsSync(join(project, '.claude/settings.json')), 'hecpack never writes settings');
   assert.match(readFileSync(join(project, 'CLAUDE.md'), 'utf8'), /^## hecpack$/m);
 
   writeFileSync(join(project, '.claude/hecpack/stack.md'), '# Stack\n\nedited by hand\n');
@@ -65,19 +69,32 @@ test('project rule files go into the context map and the config; a missing one i
   const result = init({ project, claudeHome: claudeHome(), level: 'standard', rules: ['.claude/hecpack/rules/naming.md'], modules: [], write: true, date: '2026-11-03' });
   const map = JSON.parse(readFileSync(join(project, '.claude/hecpack/context-map.json'), 'utf8'));
   assert.ok(map.types.code.includes('.claude/hecpack/rules/naming.md'));
-  assert.ok(map.agents['hecpack:architect'].includes('.claude/hecpack/rules/naming.md'));
+  assert.ok(map.agents['hecpack:builder'].includes('.claude/hecpack/rules/naming.md') && map.agents['hecpack:reviewer'].includes('.claude/hecpack/rules/naming.md'));
   assert.match(readFileSync(join(project, '.claude/hecpack/stack.md'), 'utf8'), /## Project rules\n\n.*\n\n- `\.claude\/hecpack\/rules\/naming\.md`/);
-  assert.equal(result.files.length, 5);
+  assert.equal(result.files.length, 9);
   assert.throws(() => init({ project, claudeHome: claudeHome(), rules: ['docs/none.md'], modules: [] }), /rule file not found/);
   assert.throws(() => init({ project, claudeHome: claudeHome(), rules: [], modules: ['format'] }), /unknown module/);
 });
 
-test('git safety merges into existing settings without touching the rest', () => {
-  const settings = gitSafetySettings(JSON.stringify({ permissions: { allow: ['Bash(npm test)'], deny: ['Bash(git push)'] }, hooks: {} }));
-  assert.deepEqual(settings.permissions.allow, ['Bash(npm test)']);
-  assert.equal(settings.permissions.deny.filter((rule) => rule === 'Bash(git push)').length, 1);
-  assert.ok(settings.permissions.deny.includes('Bash(git -C * rebase *)'));
-  assert.deepEqual(settings.hooks, {});
+test('the backlog is written at standard and up, and its lists are kept even with --force', () => {
+  const project = copy('ts-vite');
+  const args = { project, claudeHome: claudeHome(), level: 'standard', rules: [], modules: [], write: true, date: '2026-11-03' };
+  init(args);
+  const backlog = join(project, '.claude/hecpack/backlog');
+  for (const name of ['README.md', 'improvements.md', 'tech-debt.md', 'plans.md']) assert.ok(existsSync(join(backlog, name)), name);
+  assert.match(readFileSync(join(backlog, 'README.md'), 'utf8'), /core\/session\.md` § Backlog/);
+  assert.ok(!existsSync(join(project, '.claude/settings.json')), 'hecpack never writes settings');
+  writeFileSync(join(backlog, 'improvements.md'), '# Improvements\n\n- ui · Card.tsx · split the header · shorter file · quick\n');
+  writeFileSync(join(backlog, 'README.md'), '# Backlog\n\nedited\n');
+  const forced = Object.fromEntries(init({ ...args, force: true }).files.map((file) => [file.path, file.result]));
+  assert.equal(forced['.claude/hecpack/backlog/improvements.md'], 'kept');
+  assert.equal(forced['.claude/hecpack/backlog/README.md'], 'written');
+  assert.match(readFileSync(join(backlog, 'improvements.md'), 'utf8'), /split the header/);
+  const config = JSON.parse(readFileSync(join(project, '.claude/hecpack/config.json'), 'utf8'));
+  assert.equal(config.paths.backlog, '.claude/hecpack/backlog/');
+  const lite = copy('ts-vite');
+  init({ ...args, project: lite, level: 'lite' });
+  assert.ok(!existsSync(join(lite, '.claude/hecpack/backlog')), 'lite has no backlog');
 });
 
 test('scan lists the rule documents with their topics and the recommendation', () => {
@@ -85,6 +102,26 @@ test('scan lists the rule documents with their topics and the recommendation', (
   assert.equal(result.recommended.level, 'deep');
   const doc = result.docs.find((item) => item.path === '.claude/CLAUDE.md');
   assert.equal(doc.kind, 'instructions');
-  assert.ok(result.docs.some((item) => item.path === '.claude/agents/architect.md' && item.kind === 'agent'));
+  assert.ok(result.docs.some((item) => item.path === '.claude/agents/reviewer.md' && item.kind === 'agent'));
   assert.ok(result.techs.every((tech) => Array.isArray(tech.sources)));
+});
+
+test('init writes no recipe; the recipes step writes only after the yes (--write) and keeps an edited recipe', () => {
+  const project = copy('ts-vite');
+  for (const name of ['Button', 'Card', 'Modal']) writeFileSync(join(project, `src/components/${name}.tsx`), 'export const x = 1;\n'.repeat(20));
+  const args = { project, claudeHome: claudeHome(), level: 'standard', rules: [], modules: [], write: true, date: '2026-11-03' };
+  init(args);
+  assert.ok(!existsSync(join(project, '.claude/rules')), 'init itself writes no recipe');
+  const listing = patterns({ root: project });
+  assert.deepEqual(listing.roles.map((role) => role.id), ['components']);
+  assert.ok(!existsSync(join(project, '.claude/rules')), 'drafting writes nothing');
+
+  patterns({ root: project, write: true, drafts: { components: '# Components\n\nNamed exports.\n' }, date: '2026-11-03' });
+  const recipe = join(project, '.claude/rules/hecpack/components.md');
+  writeFileSync(recipe, `${readFileSync(recipe, 'utf8')}- Edited by hand.\n`);
+  init(args);
+  const again = patterns({ root: project, write: true, drafts: { components: '# Components\n\nDefault exports.\n' }, date: '2026-11-04' });
+  assert.equal(again.written[0].result, 'kept');
+  assert.match(readFileSync(recipe, 'utf8'), /Edited by hand/);
+  assert.ok(!existsSync(join(project, '.claude/settings.json')), 'hecpack never writes settings');
 });

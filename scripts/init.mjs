@@ -3,27 +3,29 @@
 // action and diff), so the skill can show it and ask; with --write it writes the files.
 //
 //   node init.mjs --project <dir> --level lite|standard|deep [--techs id,id] [--rules path,path]
-//                 [--modules git-safety] [--lang en|ru] [--write] [--force] [--json]
+//                 [--modules id,id] [--without designer,e2e-runner] [--fable] [--lang <code>] [--write] [--force] [--json]
+//
+// --fable: the account has Fable, so the thinker, slice-reviewer and design lead run on it.
 //
 // Writing rules: a new file is created; CLAUDE.md gets its hecpack section added or replaced and nothing
-// else in it changes; .claude/settings.json gets the deny rules added and nothing else changes; a generated
-// file (.claude/hecpack/*) that exists with other content is kept unless --force, so a second run never
-// loses what the user edited there.
+// else in it changes; a generated file (.claude/hecpack/*) that exists with other content is kept unless
+// --force, so a second run never loses what the user edited there; the backlog lists are kept even with --force.
+// Settings and permissions are never written: they come from the user's own environment.
 
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { LEVELS, plan } from './lib/plan.mjs';
+import { agentIds, LEVELS, plan } from './lib/plan.mjs';
 import { analyze, checkTechs } from './lib/setup.mjs';
 
 const list = (value) => String(value).split(',').map((item) => item.trim()).filter(Boolean);
 
 export const parseArgs = (argv) => {
-  const args = { level: undefined, lang: 'en', write: false, force: false, json: false, techs: undefined, rules: [], modules: [] };
+  const args = { level: undefined, lang: 'en', write: false, force: false, json: false, fable: false, techs: undefined, rules: [], modules: [], without: [] };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
-    if (['--write', '--force', '--json'].includes(arg)) args[arg.slice(2)] = true;
+    if (['--write', '--force', '--json', '--fable'].includes(arg)) args[arg.slice(2)] = true;
     else if (arg.startsWith('--')) {
       const [key, inline] = arg.slice(2).split('=');
       args[key] = inline ?? argv[++i];
@@ -33,6 +35,7 @@ export const parseArgs = (argv) => {
   if (args.techs !== undefined) args.techs = list(args.techs);
   args.rules = Array.isArray(args.rules) ? args.rules : list(args.rules);
   args.modules = Array.isArray(args.modules) ? args.modules : list(args.modules);
+  args.without = agentIds(Array.isArray(args.without) ? args.without : list(args.without));
   return args;
 };
 
@@ -45,7 +48,7 @@ const diffText = (path, before, after) => {
   return result.status > 1 ? '' : result.stdout;
 };
 
-// Generated files keep the user's edits; CLAUDE.md and settings.json are merges, so they are always safe.
+// Generated files keep the user's edits; CLAUDE.md is a merge of one section, so it is always safe.
 const GENERATED = /^\.claude\/hecpack\//;
 
 export const init = (args) => {
@@ -59,10 +62,10 @@ export const init = (args) => {
   const readProject = (path) => (existsSync(join(root, path)) ? readFileSync(join(root, path), 'utf8') : undefined);
   const date = (args.date ?? new Date().toISOString()).slice(0, 10);
   const files = plan({
-    detection, sources, level, language: args.lang, techIds: args.techs, rules: args.rules, modules: args.modules, readProject, date,
+    detection, sources, level, language: args.lang, techIds: args.techs, rules: args.rules, modules: args.modules, without: args.without, fable: args.fable, readProject, date,
   }).map((file) => {
     const before = readProject(file.path);
-    const kept = file.action === 'update' && GENERATED.test(file.path) && !args.force;
+    const kept = file.action === 'update' && GENERATED.test(file.path) && (!args.force || file.keep);
     return {
       ...file,
       diff: file.action === 'same' ? '' : diffText(file.path, before === undefined ? undefined : join(root, file.path), file.content),
@@ -84,6 +87,8 @@ export const init = (args) => {
     techs: (args.techs ?? detection.techs.map((tech) => tech.id)),
     rules: args.rules,
     modules: args.modules,
+    without: args.without,
+    fable: args.fable,
     written: args.write,
     files: files.map(({ content, ...rest }) => rest),
   };

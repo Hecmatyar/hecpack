@@ -1,33 +1,89 @@
 #!/usr/bin/env node
-// PreToolUse (Agent): a `model` override in an Agent call must fit the agent's row in `agentModels` of the
-// project's .claude/hecpack/config.json (`models` lists the allowed ones, else `model`). Agents without a row
-// are free. A project without the config is not set up by hecpack: the hook stays silent.
+// PreToolUse (Agent): an Agent call must fit the agent's row in `agentModels` of the project's
+// .claude/hecpack/config.json: the model it runs on (the call's `model`, else the agent file's) is the row's
+// `model`, one of its `models`, or its Fable `fallback`; the effort (the call's `effort`, else the agent
+// file's) is the one the row names for that model. A Fable row takes either `model: "fable"` or its fallback,
+// the agent file's Opus at xhigh, so a session whose Fable limit is out switches by dropping the override,
+// with no config edit; with `fable: false` in the config only the fallback is allowed. Agents without a row
+// are free, and so is a hecpack agent this version no longer ships (an older config may still list one, such
+// as hecpack:architect; Claude Code reports the unknown agent itself). A hecpack agent the project left
+// out (`without`, chosen at /init when another plugin does that job) is refused, and so is a design brief
+// (`[design]` first) to a general-purpose agent where the project has the design agents.
+// A project without the config is not set up by hecpack: the hook stays silent.
 
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export const CONFIG = '.claude/hecpack/config.json';
+const PLUGIN_ROOT = resolve(process.env.CLAUDE_PLUGIN_ROOT ?? fileURLToPath(new URL('../..', import.meta.url)));
 
-export const modelReason = (agentModels, type, model) => {
+const GENERIC = new Set([undefined, '', 'general-purpose', 'claude', 'Plan', 'Explore']);
+// A sub-session's brief starts with its tag (workflow.md § Triage); keywords are not counted here, they would
+// refuse briefs about design docs and tools.
+const DESIGN_TAG = /^\s*\[design\]/i;
+const DESIGN_AGENTS = ['hecpack:design-lead', 'hecpack:designer'];
+
+// `claude-opus-5-5` counts as `opus`: rows hold aliases only.
+const family = (model) => String(model).replace(/^claude-([a-z]+)-.*$/, '$1');
+
+const agentFile = (type) => typeof type === 'string' && type.startsWith('hecpack:') && join(PLUGIN_ROOT, 'agents', `${type.slice('hecpack:'.length)}.md`);
+
+// A `hecpack:` agent whose file this plugin version does not have.
+export const retired = (type) => Boolean(agentFile(type)) && !existsSync(agentFile(type));
+
+// The model and effort an agent file sets in its frontmatter (hecpack agents only); {} when unknown.
+export const agentDefaults = (type) => {
+  const file = agentFile(type);
+  if (!file || !existsSync(file)) return {};
+  const head = readFileSync(file, 'utf8').split(/^---$/m)[1] ?? '';
+  const field = (name) => head.match(new RegExp(`^${name}:\\s*(\\S+)`, 'm'))?.[1];
+  return { model: field('model'), effort: field('effort') };
+};
+
+const describe = (option) => `${option.model}${option.effort ? ` at effort ${option.effort}` : ''}`;
+
+export const modelReason = ({ agentModels, fable } = {}, type, call = {}, own = {}) => {
   // A fork always inherits the session's model and ignores `model`.
-  if (!model || type === 'fork') return false;
+  if (type === 'fork') return false;
   const row = agentModels?.[type];
   if (!row) return false;
-  const allowed = row.models ?? [row.model];
-  return (
-    !allowed.includes(model) &&
-    `${type} runs on ${allowed.join(' or ')} (agentModels in ${CONFIG}); change or drop the model override.`
-  );
+  const main = [row.model, ...(row.models ?? [])].filter((model, index, all) => all.indexOf(model) === index);
+  let options = [...main.map((model) => ({ model, effort: model === row.model ? row.effort : undefined })), ...(row.fallback ? [row.fallback] : [])];
+  if (fable === false) options = options.filter((option) => option.model !== 'fable');
+  if (!options.length) return false;
+  const where = `agentModels in ${CONFIG}`;
+  const model = family(call.model ?? own.model ?? row.model);
+  const option = options.find((item) => item.model === model);
+  if (!option) return `${type} runs on ${options.map(describe).join(' or ')} (${where}); change or drop the model override.`;
+  const effort = call.effort ?? own.effort;
+  if (option.effort && effort !== option.effort) {
+    return `${type} on ${model} runs at effort ${option.effort} (${where}); change or drop the effort override.`;
+  }
+  return false;
 };
+
+export const withoutReason = (without, type) =>
+  Array.isArray(without) && without.includes(type) && `${type} is left out in this project (without in ${CONFIG}): another plugin's agent or skill does this job here.`;
+
+export const designReason = (agentModels, type, prompt) =>
+  GENERIC.has(type) &&
+  DESIGN_TAG.test(String(prompt ?? '')) &&
+  DESIGN_AGENTS.some((agent) => agentModels?.[agent]) &&
+  'Design work runs in its own agents (hecpack workflow.md § Design): ideas, revisions and the build spec in subagent_type "hecpack:design-lead", boards and mockups from the spec in subagent_type "hecpack:designer" (with model "sonnet" for a mechanical pass).';
 
 const main = () => {
   const input = JSON.parse(readFileSync(0, 'utf8'));
   const root = resolve(process.env.CLAUDE_PROJECT_DIR ?? input.cwd ?? '.');
   const file = join(root, CONFIG);
   if (!existsSync(file)) return;
-  const { agentModels } = JSON.parse(readFileSync(file, 'utf8'));
-  const { subagent_type: type, model } = input.tool_input ?? {};
-  const reason = modelReason(agentModels, type, model);
+  const config = JSON.parse(readFileSync(file, 'utf8'));
+  const { subagent_type: type, model, effort, prompt } = input.tool_input ?? {};
+  if (retired(type)) return;
+  const reason =
+    withoutReason(config.without, type) ||
+    designReason(config.agentModels, type, prompt) ||
+    modelReason(config, type, { model, effort }, agentDefaults(type));
   if (!reason) return;
   process.stdout.write(
     JSON.stringify({
@@ -41,7 +97,7 @@ const main = () => {
 };
 
 // A hook failure never blocks the call: report to stderr and exit 0.
-if (process.argv[1]?.endsWith('agent-model.mjs')) {
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     main();
   } catch (error) {
