@@ -38,6 +38,7 @@ How a code task runs. Injected by the hecpack context hook by `level` in `.claud
 ## Thinker
 
 - **Thinker** (`hecpack:thinker`, read-only) before the code when the cause is unknown or disputed: a bug with several plausible explanations, one that came back or survived a fix, races, time zones, caches, a slowdown with no obvious culprit, or a «how should we solve X» with several sensible answers. Not for a small clear bug whose cause is known.
+- The thinker runs in the foreground: the session waits for its report instead of going on without it.
 - **Feature fit**: for new functionality (§ Triage) it runs before design and code and answers how the feature best fits the project: what it already has that the feature extends or reuses, where it lives in the product (screen, flow, data), what it changes or makes redundant, and two or three ways to build it with its pick.
 - Brief it with the user's words, what the screenshots show and what was tried, never your own guess as the frame. Its checks that need the user's device or account go to the user as exact steps, its ways out as options with its pick; the chosen one goes on with the thinker's report. New facts go to the same thinker (SendMessage). It has a budget (about 18 steps a round, `maxTurns` 25): a `Stuck` report or a partial result goes to the user with its questions, and the thinker is continued only with what the user adds, never just to think longer.
 
