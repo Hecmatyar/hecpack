@@ -1,6 +1,6 @@
 {
   "name": "hecpack",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "A Claude Code workflow kit: task triage, a builder that codes each task in its own context and a reviewer after it, thinker and design agents, rules injected per task, a backlog, handoff across compactions. /hecpack:init sets a project up through a short guided choice, /hecpack:preview shows the setup without touching the project, /hecpack:metrics takes before/after snapshots, /hecpack:usage charts tokens and money per model, /hecpack:context shows the context tree per mode and agent, /hecpack:coord the state of coordinated pieces, /hecpack:patterns drafts per-folder recipes from the code as path rules, /hecpack:slice-review reviews a whole batch of uncommitted changes per package and per feature.",
   "author": {
     "name": "hecmatyar"

@@ -20,13 +20,13 @@ export const applyMoves = ({ root, layout, moves, edits }) => {
 
 // The project's own formatters, each only when the project configures it (a binary hoisted into
 // node_modules by some other package is not the project's style): eslint --fix, biome, prettier.
-const FORMATTERS = [
+export const FORMATTERS = [
   { tool: 'eslint', args: ['--fix'], config: /^(?:eslint\.config\.[cm]?[jt]s|\.eslintrc(?:\.[a-z]+)?)$/, key: 'eslintConfig' },
   { tool: 'biome', args: ['check', '--write'], config: /^biome\.jsonc?$/ },
   { tool: 'prettier', args: ['--write'], config: /^(?:\.prettierrc(?:\.[a-z]+)?|prettier\.config\.[cm]?[jt]s)$/, key: 'prettier' },
 ];
 
-const configured = (root, { config, key }) => {
+export const configured = (root, { config, key }) => {
   if (readdirSync(root).some((name) => config.test(name))) return true;
   try {
     return !!key && key in JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));

@@ -41,6 +41,7 @@
     { "id": "cypress", "label": "Cypress", "kind": "e2e", "detect": { "deps": ["cypress"] }, "covers": ["e2e"], "search": ["cypress"], "docs": "context7" },
     { "id": "maestro", "label": "Maestro", "kind": "e2e", "detect": { "files": [".maestro", "maestro"] }, "covers": ["e2e"], "search": ["maestro"], "docs": "web" },
     { "id": "eslint", "label": "ESLint", "kind": "lint", "detect": { "deps": ["eslint"] }, "covers": ["validation"], "search": ["eslint"], "docs": "context7" },
+    { "id": "prettier", "label": "Prettier", "kind": "lint", "detect": { "deps": ["prettier"] }, "covers": ["validation"], "search": ["prettier"], "docs": "context7" },
     { "id": "biome", "label": "Biome", "kind": "lint", "detect": { "deps": ["@biomejs/biome"], "files": ["biome.json"] }, "covers": ["validation"], "search": ["biome"], "docs": "context7" },
     { "id": "docker", "label": "Docker", "kind": "infra", "detect": { "files": ["Dockerfile", "docker-compose.yml", "compose.yaml"] }, "covers": ["docs"], "search": ["docker"], "docs": "context7" }
   ]

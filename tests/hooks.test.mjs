@@ -36,7 +36,7 @@ test('parts stay under the limit and plugin paths resolve into the plugin', () =
 test('the hooks are silent in a project hecpack has not set up', () => {
   const root = scratch();
   const input = JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt: 'hi', session_id: 's', cwd: root });
-  for (const script of ['context.mjs', 'agent-model.mjs', 'handoff.mjs', 'context-size.mjs', 'designer-report.mjs']) {
+  for (const script of ['context.mjs', 'agent-model.mjs', 'handoff.mjs', 'context-size.mjs', 'designer-report.mjs', 'guard.mjs', 'agent-context.mjs', 'format.mjs']) {
     const out = execFileSync('node', [join(PLUGIN, 'scripts/hooks', script), '--part', '1'], { input, env: { ...process.env, CLAUDE_PROJECT_DIR: root } });
     assert.equal(out.toString(), '', script);
   }
@@ -66,17 +66,23 @@ test('model and effort overrides must fit agentModels', () => {
   const config = {
     agentModels: {
       'hecpack:checker': { model: 'sonnet' },
-      'hecpack:builder': { model: 'opus', effort: 'xhigh' },
+      'hecpack:builder': { model: 'opus', effort: 'high', efforts: ['high', 'xhigh'] },
       'hecpack:designer': { model: 'opus', models: ['opus', 'sonnet'] },
     },
   };
   const builder = agentDefaults('hecpack:builder');
-  assert.deepEqual(builder, { model: 'opus', effort: 'xhigh' }, 'read from the agent file');
+  assert.deepEqual(builder, { model: 'opus', effort: 'high' }, 'read from the agent file');
   assert.equal(modelReason(config, 'hecpack:checker', { model: 'sonnet' }), false);
   assert.match(modelReason(config, 'hecpack:checker', { model: 'opus' }), /runs on sonnet/);
   assert.equal(modelReason(config, 'hecpack:builder', {}, builder), false);
   assert.equal(modelReason(config, 'hecpack:builder', { model: 'claude-opus-5-5' }, builder), false, 'a full id counts as its alias');
-  assert.match(modelReason(config, 'hecpack:builder', { effort: 'high' }, builder), /effort xhigh/);
+  assert.equal(modelReason(config, 'hecpack:builder', { effort: 'xhigh' }, builder), false, 'xhigh for a risky task');
+  assert.match(modelReason(config, 'hecpack:builder', { effort: 'medium' }, builder), /effort high or xhigh/);
+  // A config from an older hecpack still names xhigh alone: the agent file's new default passes too.
+  const old = { agentModels: { 'hecpack:builder': { model: 'opus', effort: 'xhigh' } } };
+  assert.equal(modelReason(old, 'hecpack:builder', {}, builder), false);
+  assert.equal(modelReason(old, 'hecpack:builder', { effort: 'xhigh' }, builder), false);
+  assert.match(modelReason(old, 'hecpack:builder', { effort: 'low' }, builder), /effort xhigh or high/);
   assert.equal(modelReason(config, 'hecpack:designer', { model: 'sonnet' }, agentDefaults('hecpack:designer')), false);
   assert.equal(modelReason(config, 'other', { model: 'haiku' }), false);
   assert.equal(modelReason(config, 'fork', { model: 'haiku' }), false);

@@ -36,7 +36,7 @@ export const contextReminder = ({ context, thresholds = {}, reminded = [] }) => 
 };
 
 // Everything the model read on the last main-session call (not a subagent, not a `<synthetic>` stub).
-export const lastContext = (path) => {
+export const lastContext = (path, { sidechain = false } = {}) => {
   if (typeof path !== 'string' || !existsSync(path)) return undefined;
   const fd = openSync(path, 'r');
   try {
@@ -48,7 +48,7 @@ export const lastContext = (path) => {
     // The tail starts mid-line.
     if (start > 0) lines.shift();
     for (let index = lines.length - 1; index >= 0; index -= 1) {
-      const usage = mainUsage(lines[index]);
+      const usage = mainUsage(lines[index], sidechain);
       if (usage) return (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0);
     }
     return undefined;
@@ -57,7 +57,8 @@ export const lastContext = (path) => {
   }
 };
 
-const mainUsage = (line) => {
+// A subagent's own transcript holds only its sidechain records: `sidechain` reads those.
+const mainUsage = (line, sidechain = false) => {
   if (!line.includes('"usage"')) return undefined;
   let record;
   try {
@@ -67,7 +68,7 @@ const mainUsage = (line) => {
     return undefined;
   }
   const message = record.message;
-  return record.type === 'assistant' && !record.isSidechain && message?.usage && message.model !== '<synthetic>' ? message.usage : undefined;
+  return record.type === 'assistant' && Boolean(record.isSidechain) === sidechain && message?.usage && message.model !== '<synthetic>' ? message.usage : undefined;
 };
 
 const main = () => {

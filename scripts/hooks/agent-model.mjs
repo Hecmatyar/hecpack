@@ -2,7 +2,7 @@
 // PreToolUse (Agent): an Agent call must fit the agent's row in `agentModels` of the project's
 // .claude/hecpack/config.json: the model it runs on (the call's `model`, else the agent file's) is the row's
 // `model`, one of its `models`, or its Fable `fallback`; the effort (the call's `effort`, else the agent
-// file's) is the one the row names for that model. A Fable row takes either `model: "fable"` or its fallback,
+// file's) is one the row names for that model (`efforts`, else `effort`). A Fable row takes either `model: "fable"` or its fallback,
 // the agent file's Opus at xhigh, so a session whose Fable limit is out switches by dropping the override,
 // with no config edit; with `fable: false` in the config only the fallback is allowed. Agents without a row
 // are free, and so is a hecpack agent this version no longer ships (an older config may still list one, such
@@ -41,7 +41,7 @@ export const agentDefaults = (type) => {
   return { model: field('model'), effort: field('effort') };
 };
 
-const describe = (option) => `${option.model}${option.effort ? ` at effort ${option.effort}` : ''}`;
+const describe = (option) => `${option.model}${option.efforts ? ` at effort ${option.efforts.join(' or ')}` : ''}`;
 
 export const modelReason = ({ agentModels, fable } = {}, type, call = {}, own = {}) => {
   // A fork always inherits the session's model and ignores `model`.
@@ -49,7 +49,11 @@ export const modelReason = ({ agentModels, fable } = {}, type, call = {}, own = 
   const row = agentModels?.[type];
   if (!row) return false;
   const main = [row.model, ...(row.models ?? [])].filter((model, index, all) => all.indexOf(model) === index);
-  let options = [...main.map((model) => ({ model, effort: model === row.model ? row.effort : undefined })), ...(row.fallback ? [row.fallback] : [])];
+  // The row's own model takes any of `efforts` (the builder: high, or xhigh for a risky task), else its
+  // `effort`; the agent file's effort is always one of them, so a config written by an older hecpack, whose row
+  // still names the old default, never refuses a call that takes the file's default.
+  const efforts = (model) => (model === row.model && (row.efforts || row.effort) ? [...new Set([...(row.efforts ?? [row.effort]), ...(own.effort && family(own.model ?? row.model) === model ? [own.effort] : [])])] : undefined);
+  let options = [...main.map((model) => ({ model, efforts: efforts(model) })), ...(row.fallback ? [{ model: row.fallback.model, efforts: row.fallback.effort ? [row.fallback.effort] : undefined }] : [])];
   if (fable === false) options = options.filter((option) => option.model !== 'fable');
   if (!options.length) return false;
   const where = `agentModels in ${CONFIG}`;
@@ -57,8 +61,8 @@ export const modelReason = ({ agentModels, fable } = {}, type, call = {}, own = 
   const option = options.find((item) => item.model === model);
   if (!option) return `${type} runs on ${options.map(describe).join(' or ')} (${where}); change or drop the model override.`;
   const effort = call.effort ?? own.effort;
-  if (option.effort && effort !== option.effort) {
-    return `${type} on ${model} runs at effort ${option.effort} (${where}); change or drop the effort override.`;
+  if (option.efforts && !option.efforts.includes(effort)) {
+    return `${type} on ${model} runs at effort ${option.efforts.join(' or ')} (${where}); change or drop the effort override.`;
   }
   return false;
 };

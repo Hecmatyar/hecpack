@@ -141,7 +141,9 @@ test('config: thresholds, the backlog path, models with effort and the Fable fal
   assert.equal(plain.paths.backlog, '.claude/hecpack/backlog/');
   assert.equal(plain.fable, false);
   assert.equal(plain.contextReminders, false);
-  assert.deepEqual(plain.agentModels['hecpack:builder'], { model: 'opus', effort: 'xhigh' });
+  assert.deepEqual(plain.agentModels['hecpack:builder'], { model: 'opus', effort: 'high', efforts: ['high', 'xhigh'] });
+  assert.deepEqual(plain.guards, { userRuns: true, manifests: true, readOnlyAgents: true });
+  assert.equal(plain.format, true, 'ts-vite is linted');
   assert.deepEqual(plain.agentModels['hecpack:thinker'], { model: 'opus', effort: 'xhigh' });
   assert.deepEqual(plain.agentModels['hecpack:checker'], { model: 'sonnet' });
   const fable = json(setup('ts-vite', 'deep', undefined, { fable: true }).files, 'config');
@@ -149,7 +151,7 @@ test('config: thresholds, the backlog path, models with effort and the Fable fal
   for (const agent of ['hecpack:thinker', 'hecpack:slice-reviewer', 'hecpack:design-lead']) {
     assert.deepEqual(fable.agentModels[agent], { model: 'fable', fallback: { model: 'opus', effort: 'xhigh' } }, agent);
   }
-  assert.deepEqual(fable.agentModels['hecpack:builder'], { model: 'opus', effort: 'xhigh' });
+  assert.deepEqual(fable.agentModels['hecpack:builder'], { model: 'opus', effort: 'high', efforts: ['high', 'xhigh'] });
   for (const row of Object.values(fable.agentModels)) assert.doesNotMatch(JSON.stringify(row), /claude-/, 'aliases only');
 });
 
@@ -173,5 +175,10 @@ test('every injected set fits the registered hook parts, with an architecture ad
       assert.ok(parts.length <= HOOK_PARTS - 1, `${level} ${name}: ${parts.length} parts, keep one spare for the project's own rules`);
     }
     assert.ok(specsOf(['code'], map.types).length);
+    // Above lite an [S] is the session's own small change: it carries the code rules the builder would have had.
+    if (level !== 'lite') {
+      assert.equal(map.tags.s, 'small');
+      assert.ok(map.types.small.includes('hecpack:core/code.md') && map.types.small.includes('hecpack:core/workflow.md'));
+    } else assert.equal(map.tags.s, 'code');
   }
 });
