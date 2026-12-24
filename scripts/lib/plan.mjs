@@ -204,6 +204,26 @@ export const recommendLevel = (detection) => {
 // touches permissions or git policy, those come from the user's own environment.
 export const MODULES = {};
 
+// Code Mode (Claude Code's experimental REPL: reads, checks and edits run as one script that prints only what
+// the next step needs) is turned on by an environment variable of the claude process, which a plugin cannot
+// set. On the user's yes at /init (`--code-mode`) it goes into the project's local settings, the user's own
+// file that is not committed: only that key is added, everything else in the file is kept. The one exception to
+// «hecpack never writes settings»; no permission or git policy is ever written.
+export const CODE_MODE_SETTINGS = '.claude/settings.local.json';
+export const CODE_MODE_ENV = 'CLAUDE_CODE_EXPERIMENTAL_CODE_MODE';
+
+export const withCodeMode = (text) => {
+  let settings = {};
+  if (text !== undefined && text.trim()) {
+    try {
+      settings = JSON.parse(text);
+    } catch {
+      throw new Error(`${CODE_MODE_SETTINGS} is not valid JSON; fix it or run without --code-mode`);
+    }
+  }
+  return `${JSON.stringify({ ...settings, env: { ...(settings.env ?? {}), [CODE_MODE_ENV]: '1' } }, null, 2)}\n`;
+};
+
 // A project linted or formatted by one of these gets `format: true`: the format hook then runs its own
 // formatters on each edited file (only those it configures, as /hecpack:move does).
 const FORMAT_TECHS = ['eslint', 'biome', 'prettier'];
@@ -327,7 +347,7 @@ export const warnings = (claude) => {
 
 // readProject(path) returns the project's current text of a file, or undefined. `rules` are the project's own
 // rule files to load with the core (paths relative to the root); `modules` the optional MODULES to add.
-export const plan = ({ detection, sources, level, language = 'en', techIds, rules = [], modules = [], without = [], fable = false, readProject, date }) => {
+export const plan = ({ detection, sources, level, language = 'en', techIds, rules = [], modules = [], without = [], fable = false, codeMode = false, readProject, date }) => {
   for (const id of modules) if (!MODULES[id]) throw new Error(`unknown module: ${id} (known: ${Object.keys(MODULES).join(', ')})`);
   const techs = techIds ? detection.techs.filter((tech) => techIds.includes(tech.id)) : detection.techs;
   const chosen = sources.filter((item) => techs.some((tech) => tech.id === item.tech));
@@ -341,6 +361,7 @@ export const plan = ({ detection, sources, level, language = 'en', techIds, rule
     ...(level === 'lite' ? [] : [{ path: `${HOME}/project-map.md`, content: projectMapMd({ detection, date }), id: 'projectMap', note: NOTES.projectMap }]),
     ...(level === 'lite' ? [] : BACKLOG_FILES.map((file) => ({ path: `${BACKLOG_DIR}${file.name}`, content: file.content, keep: file.keep, id: 'backlog', note: NOTES.backlog }))),
     { path: claudeMd, content: withSection(readProject(claudeMd) ?? '', claudeSection(level)), id: 'claudeMd', note: NOTES.claudeMd },
+    ...(codeMode ? [{ path: CODE_MODE_SETTINGS, content: withCodeMode(readProject(CODE_MODE_SETTINGS)), id: 'codeMode', note: NOTES.codeMode }] : []),
   ];
   return files.map((file) => {
     const before = readProject(file.path);

@@ -92,7 +92,8 @@
       "contextMap": "which rules load for which task and agent",
       "stack": "technologies, versions, validation, gaps",
       "projectMap": "folder index to fill in",
-      "claudeMd": "one short section pointing to hecpack"
+      "claudeMd": "one short section pointing to hecpack",
+      "codeMode": "Code Mode on for your own sessions (one env key; the rest kept)"
     },
     "installed": "Already installed",
     "installedNote": "Plugins and your own skills, agents, commands and hooks, checked against each other and against what hecpack adds. /hecpack:init compares each clash and recommends what to keep; nothing is removed for you.",

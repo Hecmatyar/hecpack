@@ -23,11 +23,12 @@ Read the JSON. If `claude.hecpack` is true, say that hecpack is already set up h
 
 ## 2. Ask: level, techs and Fable
 
-One `AskUserQuestion` with these questions (skip a question the arguments already answer; `--yes` takes every recommendation without asking). hecpack sets no permissions and no git policy: those stay with the user's own environment and settings.
+One `AskUserQuestion` with these questions (skip a question the arguments already answer; `--yes` takes every recommendation without asking). hecpack sets no permissions and no git policy: those stay with the user's own environment and settings. The only setting it may write is the Code Mode key below, and only on a yes.
 
 - **Level**: the three levels with one line each (`lite`: session rules, triage, the code rules, stack and checks, the checker agent; the session codes itself. `standard`: plus the builder, which plans and codes each task while the session orchestrates, the reviewer for M tasks, the thinker, `/hecpack:slice-review`, the backlog files and the project map; with a UI stack the design-lead and the designer, with an e2e suite the e2e runner. `deep`: plus the chain of chats with context-size reminders, sub-sessions with a coordinator and audit fix batches), the `recommended.level` marked with its `reason`.
 - **Technologies**: multi-select of `techs`, all preselected; each with its version and where its rules would come from (`sources`). The user unticks what hecpack should ignore.
 - **Fable** (standard and deep only; skip when `--fable` was given): does the account have the Fable model? Yes: the thinker, slice-reviewer and design-lead run on it, and on Opus at effort xhigh while its limit is out, with no config edit; pass `--fable` in step 5. No (the default): they run on Opus at effort xhigh.
+- **Code Mode** (skip when `--code-mode` was given): Claude Code's experimental Code Mode runs reads, checks and edits as one script that prints only what the next step needs, so the context grows far slower on long tasks (hecpack's «read wide, print narrow»). Yes (recommended): pass `--code-mode` in step 5; it adds `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1` to `env` in `.claude/settings.local.json` (the user's own file, not committed; everything else in it is kept) and takes effect in the next session. No: nothing is written.
 
 ## 3. Go through the rules the project already has
 
@@ -58,10 +59,10 @@ Put the clashes to the user in one `AskUserQuestion` (one question per clash, at
 ## 5. Plan, confirm, write
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/scripts/init.mjs" --project "${CLAUDE_PROJECT_DIR}" --level <level> --techs <ids> --rules <paths> --without <agents> --fable --lang <code>
+node "${CLAUDE_PLUGIN_ROOT}/scripts/init.mjs" --project "${CLAUDE_PROJECT_DIR}" --level <level> --techs <ids> --rules <paths> --without <agents> --fable --code-mode --lang <code>
 ```
 
-(`--lang` is the code of the language the user writes in, such as `en` or `de`, saved as the reply language in `config.json`; drop an empty `--techs`, `--rules` or `--without`, and `--fable` unless the user said the account has Fable.) Show the file list with its actions and the diff of every `update` (CLAUDE.md, an existing generated file). Files marked `kept` were edited since generation: tell the user and offer `--force` only if they want them regenerated. One confirmation (AskUserQuestion, or implied by `--yes`), then the same command with `--write`. Write the rule files from steps 3 and 4 first, so `--rules` finds them.
+(`--lang` is the code of the language the user writes in, such as `en` or `de`, saved as the reply language in `config.json`; drop an empty `--techs`, `--rules` or `--without`, `--fable` unless the user said the account has Fable, and `--code-mode` unless they said yes to it.) Show the file list with its actions and the diff of every `update` (CLAUDE.md, an existing generated file). Files marked `kept` were edited since generation: tell the user and offer `--force` only if they want them regenerated. One confirmation (AskUserQuestion, or implied by `--yes`), then the same command with `--write`. Write the rule files from steps 3 and 4 first, so `--rules` finds them.
 
 ## 6. Fill the project map
 

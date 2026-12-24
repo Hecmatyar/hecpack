@@ -125,3 +125,18 @@ test('init writes no recipe; the recipes step writes only after the yes (--write
   assert.match(readFileSync(recipe, 'utf8'), /Edited by hand/);
   assert.ok(!existsSync(join(project, '.claude/settings.json')), 'hecpack never writes settings');
 });
+
+test('--code-mode adds only the Code Mode env key to the local settings, keeping what is there', () => {
+  const project = copy('ts-vite');
+  const args = { project, claudeHome: claudeHome(), level: 'lite', rules: [], modules: [], write: true, date: '2026-11-03' };
+  init(args);
+  assert.ok(!existsSync(join(project, '.claude/settings.local.json')), 'nothing without a yes');
+  writeFileSync(join(project, '.claude/settings.local.json'), JSON.stringify({ permissions: { allow: ['Bash(ls:*)'] }, env: { FOO: 'bar' } }));
+  const result = init({ ...args, codeMode: true });
+  assert.equal(result.files.find((file) => file.path === '.claude/settings.local.json').result, 'written');
+  const settings = JSON.parse(readFileSync(join(project, '.claude/settings.local.json'), 'utf8'));
+  assert.deepEqual(settings, { permissions: { allow: ['Bash(ls:*)'] }, env: { FOO: 'bar', CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: '1' } });
+  assert.ok(!existsSync(join(project, '.claude/settings.json')), 'the shared settings stay untouched');
+  assert.equal(init({ ...args, codeMode: true }).files.find((file) => file.path === '.claude/settings.local.json').result, 'same');
+  assert.equal(parseArgs(['--code-mode']).codeMode, true);
+});
