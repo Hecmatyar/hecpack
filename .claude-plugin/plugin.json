@@ -1,7 +1,7 @@
 {
   "name": "hecpack",
-  "version": "0.9.0",
-  "description": "A Claude Code workflow kit: task triage, a builder that codes each task in its own context and a reviewer after it, thinker and design agents, rules injected per task, a backlog, handoff across compactions. /hecpack:init sets a project up through a short guided choice, /hecpack:preview shows the setup without touching the project, /hecpack:metrics takes before/after snapshots, /hecpack:usage charts tokens and money per model, /hecpack:context shows the context tree per mode and agent, /hecpack:coord the state of coordinated pieces, /hecpack:patterns drafts per-folder recipes from the code as path rules, /hecpack:slice-review reviews a whole batch of uncommitted changes per package and per feature.",
+  "version": "0.10.0",
+  "description": "A development workflow for Claude Code that adapts to your stack: any language, React and its relatives first. Task triage, a builder that codes each task in its own context, reviewer, thinker and design agents, rules loaded per task, guards before builds, deploys and destructive git, validation narrowed to what a change reaches, architecture checks, per-folder recipes, a backlog, handoff across compactions, usage and cost pages. The coding and reviewing roles can run as Code Mode panes in herdr or tmux. /hecpack:preview shows the setup without touching the project; /hecpack:init sets it up through a short guided choice.",
   "author": {
     "name": "hecmatyar"
   },
@@ -11,10 +11,15 @@
   "keywords": [
     "workflow",
     "agents",
+    "code-review",
+    "validation",
+    "guards",
+    "architecture",
     "context",
     "triage",
-    "code-review",
-    "setup",
-    "metrics"
+    "react",
+    "typescript",
+    "monorepo",
+    "setup"
   ]
 }

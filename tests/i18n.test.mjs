@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { EN, inject, merge, missing, needed, normLang, PAGES, stringsFor } from '../scripts/lib/i18n.mjs';
-import { parseArgs, status } from '../scripts/i18n.mjs';
+import { mergeFile, parseArgs, status } from '../scripts/i18n.mjs';
 import { usage } from '../scripts/usage.mjs';
 import { run } from '../scripts/context-tree.mjs';
 import { FIXTURES, PLUGIN, scratch } from './helpers.mjs';
@@ -67,6 +67,19 @@ test('translations are checked, stored, applied, and go stale when the English c
   assert.equal(stringsFor({ dir, lang: 'ru', page: 'usage' }).strings.title, 'Claude Code usage', 'a changed English string is shown in English again');
   assert.ok(missing({ dir, lang: 'ru', pages: ['usage'] }).some((item) => item.key === 'usage.title'));
   assert.throws(() => merge({ dir, lang: 'en', entries: {} }), /English/);
+});
+
+test('--merge takes a file; a draft in the data folder is gone after it', () => {
+  assert.throws(() => parseArgs(['--lang', 'de', '--dir', 'x', '--merge']), /--file/);
+  const dir = scratch();
+  const draft = join(dir, 'draft.json');
+  const own = join(scratch(), 'own.json');
+  for (const file of [draft, own]) writeFileSync(file, JSON.stringify({ 'usage.title': 'Verbrauch' }));
+  assert.equal(mergeFile({ dir, lang: 'de', file: draft }).written, 1);
+  assert.ok(!existsSync(draft));
+  mergeFile({ dir, lang: 'de', file: own });
+  assert.ok(existsSync(own), 'a file elsewhere stays');
+  assert.throws(() => mergeFile({ dir, lang: 'de', file: join(dir, 'de.json') }), /the store itself/);
 });
 
 test('the page gets its language, and the usage store keeps it for the background hook', () => {

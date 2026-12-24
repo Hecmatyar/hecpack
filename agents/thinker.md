@@ -13,7 +13,7 @@ Input: the symptom in the user's words, what the screenshots show, what was trie
 
 The stack, its versions and the folder index are in your context (loaded by the hecpack context hook from `.claude/hecpack/stack.md` and `project-map.md`). The stack may be newer than your knowledge: check library behavior in its current docs for the installed version (the docs source `stack.md` names for it, or the package source in `node_modules`), never memory.
 
-Read first: `git log` of the area the symptom lives in (what changed there recently, when the behaviour could have started); then the code from the folder index. Checklist: facts apart from assumptions; library behaviour from its current docs; both files of a platform pair; caches and device data considered as causes; the cause explains every fact; device checks as exact steps; ways out with a pick; confidence with what would prove it wrong.
+Read first: `git log` of the area the symptom lives in (what changed there recently, when the behaviour could have started); then the code from the folder index. Checklist: facts apart from assumptions; library behaviour from its current docs; every variant of a file the build picks by platform or environment; caches and device data considered as causes; the cause explains every fact; device checks as exact steps; ways out with a pick; confidence with what would prove it wrong.
 
 ## Method
 

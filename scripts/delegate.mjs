@@ -24,6 +24,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { agentDefaults, modelReason } from './hooks/agent-model.mjs';
+import { compactionPoint, thresholdAt } from './hooks/context-size.mjs';
 import { PANE_ROLES } from './hooks/role.mjs';
 import { EngineError, findBinary, findEngine, hookFile, hookState, sleep } from './lib/delegate/engine.mjs';
 import { herdrEngine } from './lib/delegate/herdr.mjs';
@@ -32,8 +33,6 @@ import { lastTurn } from './lib/delegate/transcript.mjs';
 
 const CONFIG = '.claude/hecpack/config.json';
 // A follow-up past `builderFollowUp` needs a `size: S` line, and past the checkpoint less an S's ~30k none goes in.
-const FOLLOW_UP = 200000;
-const CHECKPOINT = 300000;
 const S_COST = 30000;
 const SIZE_S = /^\s*`?size:\s*S`?\s*$/im;
 // The status words of the roles' report formats, after any markdown in front.
@@ -98,7 +97,7 @@ export const paneModel = (config, role, picked = {}) => {
   const own = agentDefaults(type);
   const row = config.agentModels?.[type] ?? own;
   const model = picked.model ?? row.model;
-  const inRow = model === row.model ? row.effort : model === row.fallback?.model ? row.fallback.effort : undefined;
+  const inRow = model === row.model ? row.effort : [row.fallback, row.risky].find((other) => other?.model === model)?.effort;
   const effort = picked.effort ?? inRow ?? (model === 'fable' ? 'high' : own.effort);
   const reason = modelReason(config, type, { model, effort }, own);
   if (reason) throw new UsageError(reason);
@@ -134,7 +133,7 @@ const followUp = async ({ pane, message }, ctx) => {
   const engine = ctx.engine(state.engine);
   const text = isFile(message) ? readFileSync(message, 'utf8') : message;
   const { context, reply } = turnOf(ctx, state);
-  const refusal = followUpRefusal(context, text, ctx.config.thresholds);
+  const refusal = followUpRefusal(context, text, ctx.config.thresholds, compactionPoint({ model: state.model, context: context ?? 0, thresholds: ctx.config.thresholds }));
   if (refusal) {
     ctx.out(`refused: context=${kilo(context)}: ${refusal}`);
     return 1;
@@ -159,10 +158,9 @@ const started = async (ctx, engine, state) => {
   }
 };
 
-export const followUpRefusal = (context, text, thresholds = {}) => {
-  const limit = thresholds.builderFollowUp ?? FOLLOW_UP;
-  if (context === null || context <= limit) return undefined;
-  if (context > (thresholds.agentCheckpoint ?? CHECKPOINT) - S_COST) return 'too close to its checkpoint even for a small follow-up; start a fresh pane with the previous report';
+export const followUpRefusal = (context, text, thresholds, point) => {
+  if (context === null || context <= thresholdAt('builderFollowUp', thresholds, point)) return undefined;
+  if (context > thresholdAt('agentCheckpoint', thresholds, point) - S_COST) return 'too close to its checkpoint even for a small follow-up; start a fresh pane with the previous report';
   return SIZE_S.test(text) ? undefined : 'goes on only with a line `size: S` (one place, a few steps); otherwise start a fresh pane with the previous report';
 };
 

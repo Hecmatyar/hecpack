@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { detect } from '../scripts/lib/detect.mjs';
-import { enabledFor, findSources, readEnabled } from '../scripts/lib/sources.mjs';
+import { available, enabledFor, findSources, readEnabled } from '../scripts/lib/sources.mjs';
 import { catalog, claudeHome, FIXTURES, packs } from './helpers.mjs';
 
 const run = (fixture, extra = []) => {
@@ -39,4 +39,6 @@ test('hecpack packs come first for their stack', () => {
   const sources = run('nx-expo');
   assert.equal(sources.expo[0].id, 'expo-ios-hig');
   assert.equal(sources.nx[0].id, 'nx-monorepo');
+  assert.ok(!available(sources.nx[0]), 'a planned pack is no source yet');
+  assert.ok(sources.nx.some((source) => source.kind === 'local-skill'), 'and leaves the gap open');
 });

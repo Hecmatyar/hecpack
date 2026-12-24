@@ -1,10 +1,11 @@
 // The rule documents a project already has for its agents and contributors: instruction files (CLAUDE.md,
 // AGENTS.md, Cursor and Copilot rules), the rule and doc folders under .claude/, and the contributor docs
 // whose name says they hold conventions. Read-only: paths, size, headings and the hecpack topics each one
-// touches, so /init and /preview can go through them and say what to carry over and what conflicts.
+// touches, so /init and /preview can go through them and say what to carry over and what conflicts. A large
+// repo has more than one run can read: the most useful kinds come first and the rest is counted, never silent.
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 
 const INSTRUCTION_FILES = [
   'CLAUDE.md', '.claude/CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md', 'GEMINI.md', '.cursorrules',
@@ -12,10 +13,18 @@ const INSTRUCTION_FILES = [
 ];
 const RULE_DIRS = ['.claude/rules', '.claude/docs', '.cursor/rules', '.agents/rules', 'docs/agents', 'docs/ai'];
 const DOC_DIRS = ['docs', 'doc', '.github'];
-const DOC_NAME = /contribut|convention|guideline|architect|style|workflow|rules|agents|principle|coding|standard|review|testing|process|handbook/i;
-const MAX_DOCS = 60;
+const DOC_NAME = /contribut|convention|guideline|pattern|recipe|architect|style|workflow|rules|agents|principle|coding|standard|review|testing|process|handbook/i;
+export const MAX_DOCS = 60;
 const MAX_DEPTH = 4;
-const SKIP = new Set(['node_modules', '.git', 'dist', 'build', 'coverage', 'tmp', 'design-canvases', 'design-proposals', '__pycache__']);
+// Generated output, vendored code and archives.
+const SKIP = new Set(['node_modules', '.git', 'dist', 'build', 'out', 'coverage', 'tmp', '__pycache__', 'generated', 'vendor', 'archive', 'archives', 'archived']);
+
+// What a document is worth to /init, most useful first; the cut takes from the end.
+const RANKS = ['instructions', 'rule folders', 'rules and recipes', 'topic docs', 'specs, plans and notes'];
+const [INSTRUCTIONS, RULE_FOLDER, RECIPE, TOPIC, RECORD] = RANKS.keys();
+const RECIPE_WORD = /^(rules?|patterns?|recipes?|guides?|guidelines?|conventions?|principles?|standards?|styleguide|handbook|architecture|contribut(e|ing))$/i;
+const RECORD_WORD = /^(specs?|proposals?|rfcs?|adrs?|decisions?|drafts?|plans?|planning|roadmaps?|backlogs?|todos?|notes?|meetings?|journals?|logs?|changelogs?|changes|history|releases?|reports?|handoffs?|mockups?|canvas(es)?)$/i;
+const DATED = /(^|\D)(19|20)\d{2}[-_.]?(0[1-9]|1[0-2])(\D|[0-3]\d(\D|$)|$)/;
 
 // hecpack core topics; a doc that touches one may agree with, add to or contradict the core rule for it.
 export const TOPICS = {
@@ -72,8 +81,27 @@ const kindOf = (path) => {
   return 'doc';
 };
 
-// Every rule document, ordered: instruction files first, then rule folders, then named docs; at most MAX_DOCS.
-export const findDocs = (root, workspaces = []) => {
+// The rank a file or folder name marks, if any: "design-proposals" is a record, "api-conventions.md" a recipe.
+const markOf = (name) => {
+  const words = name.replace(/\.(md|mdc|txt)$/i, '').split(/[^\p{L}\p{N}]+/u);
+  if (words.some((word) => RECORD_WORD.test(word))) return RECORD;
+  return words.some((word) => RECIPE_WORD.test(word)) ? RECIPE : undefined;
+};
+
+// The nearest folder that marks a kind decides (a recipe about notes stays a recipe), then the file's own name.
+const rankOf = (path) => {
+  const kind = kindOf(path);
+  if (kind === 'instructions') return INSTRUCTIONS;
+  if (/(^|\/)\.(claude|cursor|agents)\/rules\//.test(path)) return RULE_FOLDER;
+  if (kind === 'agent' || kind === 'skill') return TOPIC;
+  const name = basename(path);
+  if (DATED.test(name)) return RECORD;
+  const folders = dirname(path).split('/').reverse();
+  return [...folders, name].map(markOf).find((rank) => rank !== undefined) ?? TOPIC;
+};
+
+// Every rule document's path, ranked; the order inside a rank is the order of the folders above.
+const listDocs = (root, workspaces) => {
   const seen = new Set();
   const files = [];
   const add = (path) => {
@@ -99,9 +127,28 @@ export const findDocs = (root, workspaces = []) => {
     walk(join(root, dir), 0, found);
     found.filter((path) => DOC_NAME.test(relative(root, path))).forEach(add);
   }
-  return files.slice(0, MAX_DOCS).map((path) => {
-    const text = readFileSync(path, 'utf8');
-    const rel = relative(root, path);
+  return files
+    .map((path) => relative(root, path))
+    .map((path) => ({ path, rank: rankOf(path) }))
+    .sort((a, b) => a.rank - b.rank);
+};
+
+const countBy = (items, keyOf) => {
+  const counts = {};
+  for (const item of items) counts[keyOf(item)] = (counts[keyOf(item)] ?? 0) + 1;
+  return counts;
+};
+
+// What the limit left out: { count, kinds: { kind: n }, folders: { folder: n } }.
+export const droppedDocs = (root, workspaces = []) => {
+  const rest = listDocs(root, workspaces).slice(MAX_DOCS);
+  return { count: rest.length, kinds: countBy(rest, (doc) => RANKS[doc.rank]), folders: countBy(rest, (doc) => dirname(doc.path)) };
+};
+
+// The first MAX_DOCS rule documents by rank, read.
+export const findDocs = (root, workspaces = []) =>
+  listDocs(root, workspaces).slice(0, MAX_DOCS).map(({ path: rel }) => {
+    const text = readFileSync(join(root, rel), 'utf8');
     return {
       path: rel,
       kind: kindOf(rel),
@@ -111,4 +158,3 @@ export const findDocs = (root, workspaces = []) => {
       topics: topicsOf(text),
     };
   });
-};

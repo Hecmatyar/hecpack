@@ -1,3 +1,6 @@
 node_modules/
 .DS_Store
 tmp/
+/tmp-bench/
+# Its tasks are built from a private project's code
+/bench/

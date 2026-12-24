@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { bashWrites, calls, manifestReason, readOnlyReason, runReason, versionOnly } from '../scripts/hooks/guard.mjs';
+import { askReason, bashWrites, calls, fileReason, gitReason, manifestReason, readOnlyReason, runReason, versionOnly } from '../scripts/hooks/guard.mjs';
 import { agentReminder, agentTranscript } from '../scripts/hooks/agent-context.mjs';
 import { formatters } from '../scripts/hooks/format.mjs';
 import { PLUGIN, scratch } from './helpers.mjs';
@@ -39,6 +39,41 @@ test('e2e runs, app builds, simulator boots and dependency changes ask; checks a
   for (const line of ['npm install', 'npm ci', 'pnpm i --frozen-lockfile', 'npm test', 'npm run verify', 'npm run build', 'npx tsc --noEmit', 'npx playwright install', 'nx run app:test', 'rg "playwright test" src', 'git log -S eas', 'xcrun simctl list', 'pip install -r requirements.txt']) assert.equal(ask(line), undefined, line);
 });
 
+test('deploys, publishes and migrations of a hosted service ask, also through a package script', () => {
+  const scripts = () => ({ up: 'vite build && firebase deploy --only hosting', again: 'npm run up', db: 'prisma migrate dev' });
+  const ask = (line) => runReason(line, '/p', scripts);
+  for (const line of [
+    'firebase deploy --only functions', 'npx firebase-tools@latest --project prod deploy', 'vercel deploy --prod', 'vercel --prod', 'vercel --target production', 'netlify deploy --prod', 'netlify deploy -p',
+    'wrangler deploy', 'wrangler publish', 'npx wrangler pages deploy dist', 'fly deploy', 'flyctl -a shop deploy', 'terraform apply', 'terraform -chdir=infra destroy', 'pulumi up -y',
+    'kubectl apply -f k8s/', 'kubectl -n prod delete pod x', 'kubectl set image deployment/api api=me/api:2', 'kubectl -n prod rollout restart deployment/api', 'kubectl rollout undo deployment/api', 'kubectl scale --replicas=0 deployment/api', 'helm upgrade api ./chart', 'helm -n prod install api ./chart', 'docker push me/app', 'docker buildx build --push .', 'supabase db push',
+    'npx prisma migrate deploy', 'gh release create v1', 'rails db:migrate', 'bundle exec rails db:migrate', 'bin/rails db:migrate RAILS_ENV=production', 'serverless deploy --stage prod', 'npx sls deploy',
+    'npm run up', 'yarn again', 'pnpm wrangler deploy', 'cd infra && terraform apply',
+  ]) assert.match(ask(line) ?? '', /a deploy, publish or migration/, line);
+  for (const line of ['npm publish', 'pnpm publish', 'yarn publish', 'yarn npm publish']) assert.match(ask(line) ?? '', /deploy or publish/, line);
+  for (const line of [
+    'vercel', 'vercel build --prod', 'vercel pull --prod', 'netlify deploy', 'wrangler dev', 'firebase emulators:start', 'terraform plan', 'kubectl get pods', 'kubectl rollout status deployment/api', 'kubectl apply --dry-run=client -f x', 'helm list',
+    'docker build -t app .', 'supabase db diff', 'prisma migrate dev', 'npm run db', 'gh release list', 'rails db:migrate:status', 'serverless deploy list', 'git log --grep "firebase deploy"', 'yarn vitest run',
+  ]) assert.equal(ask(line), undefined, line);
+});
+
+test('the project lists ask: guards.ask by command, guards.files by glob, whatever the booleans say', () => {
+  const rows = [{ pattern: '[', reason: 'broken' }, { pattern: '^node scripts/seed\\.mjs', reason: 'writes to the shared database' }];
+  const scripts = () => ({ seed: 'node scripts/seed.mjs --all' });
+  assert.match(askReason('cd . && node scripts/seed.mjs', '/p', rows, scripts), /shared database/);
+  assert.match(askReason('npm run seed', '/p', rows, scripts), /shared database/);
+  assert.equal(askReason('rg "node scripts/seed.mjs"', '/p', rows, scripts), undefined);
+  assert.equal(askReason('npm test', '/p', undefined, scripts), undefined);
+  const globs = ['.env*', 'firebase.json', '.github/workflows/*.{yml,yaml}'];
+  const file = (path) => fileReason('/p', { file_path: path }, globs);
+  for (const path of ['/p/.env', '/p/apps/web/.env.local', '/p/firebase.json', '/p/.github/workflows/ci.yml', '.github/workflows/ci.yaml']) assert.match(file(path) ?? '', /guards\.files/, path);
+  for (const path of ['/p/src/env.ts', '/p/.github/CODEOWNERS', '/q/.env']) assert.equal(file(path), undefined, path);
+  const root = project({ guards: { userRuns: false, manifests: false, ask: rows, files: globs } });
+  assert.equal(hook(root, { tool_name: 'Bash', tool_input: { command: 'node scripts/seed.mjs' } }).permissionDecision, 'ask');
+  assert.equal(hook(root, { tool_name: 'Write', tool_input: { file_path: join(root, '.env'), content: '' } }).permissionDecision, 'ask');
+  assert.equal(hook(root, { tool_name: 'Bash', tool_input: { command: 'terraform apply' } }), undefined, 'the built-ins are off');
+  assert.equal(hook(scratch(), { tool_name: 'Bash', tool_input: { command: 'terraform apply' } }), undefined, 'not set up');
+});
+
 test('the guard asks in a set-up project, is silent without the config, and a guard can be turned off', () => {
   const root = project();
   assert.equal(hook(root, { tool_name: 'Bash', tool_input: { command: 'eas build' } }).permissionDecision, 'ask');
@@ -64,17 +99,48 @@ test('a manifest edit asks, except a version bump of the package itself', () => 
   assert.equal(hook(root, { tool_name: 'Write', tool_input: { file_path: join(root, 'yarn.lock'), content: '' } }).permissionDecision, 'ask');
 });
 
+test('git that can discard work asks in the session and is refused in a subagent', () => {
+  const scripts = () => ({ fresh: 'git clean -fdx && npm ci', again: 'npm run fresh' });
+  const reason = (line) => gitReason(line, '/p', false, scripts);
+  for (const line of [
+    'git stash', 'git stash -u', 'git stash push -m x', 'git stash pop', 'git stash drop', 'git stash clear', 'git reset', 'git reset --hard HEAD~1', 'git reset --soft HEAD~1', 'git reset src/a.ts',
+    'git checkout .', 'git checkout -- src/a.ts', 'git checkout HEAD~1 src/a.ts', 'git checkout main', 'git checkout -B x', 'git checkout -f -b x', 'git checkout -b x origin/main', 'git switch main', 'git switch --discard-changes x',
+    'git restore src/a.ts', 'git restore --staged --worktree .', 'git restore -SW .', 'git restore -- --staged', 'git clean -fd', 'git clean -f -e node_modules', 'git rebase main', 'git rebase --abort',
+    'git branch -D x', 'git branch --delete --force x', 'git worktree remove --force ../x', 'git worktree remove -f ../x',
+    'git -C ../app reset --hard', 'git -c core.pager=cat --no-pager -C app stash', '/usr/bin/git reset', 'npm test && git stash; npm run x', "bash -c 'cd app && git clean -f'", 'if git diff --quiet; then git checkout .; fi', '{ git reset --hard; }', '(git stash)', 'git diff --name-only | xargs git checkout --', 'npm run again',
+  ]) assert.match(reason(line) ?? '', /can discard uncommitted or unmerged work that is not yours/, line);
+  for (const line of [
+    'git status', 'git diff', 'git stash list', 'git stash show -p', 'git restore --staged src/a.ts', 'git restore -S .', 'git clean -n', 'git clean -nfd', 'git checkout -b x', 'git switch -q -c x', 'git branch', 'git branch -d x',
+    'git worktree remove ../x', 'git worktree add ../x', 'git commit -am "git reset"', 'git log --grep "git stash"', 'git -C app log', 'git add a.ts', 'rg "git reset --hard" docs', 'git reset --help', 'npm test',
+  ]) assert.equal(reason(line), undefined, line);
+  const root = project();
+  const input = { tool_name: 'Bash', tool_input: { command: 'npm test && git -C . stash' } };
+  assert.equal(hook(root, input).permissionDecision, 'ask');
+  assert.equal(hook(root, { ...input, agent_type: 'hecpack:builder' }).permissionDecision, 'ask', 'a main session started as an agent');
+  const denied = hook(root, { ...input, agent_id: 'a1', agent_type: 'general-purpose' });
+  assert.equal(denied.permissionDecision, 'deny');
+  assert.match(denied.permissionDecisionReason, /subagent never runs it/);
+  assert.equal(hook(project({ guards: { destructiveGit: false } }), { ...input, agent_id: 'a1' }), undefined, 'turned off');
+  assert.equal(hook(scratch(), input), undefined, 'not set up');
+});
+
 test('the reviewing agents write nothing in the project but their own output', () => {
   const root = project();
   assert.deepEqual(bashWrites('echo x > a.txt 2>&1; cat b >> /tmp/c', root), [join(root, 'a.txt'), '/tmp/c']);
   assert.deepEqual(bashWrites('cat a > /dev/null', root), ['/dev/null']);
   assert.match(readOnlyReason(root, 'hecpack:reviewer', 'Bash', { command: 'sed -i s/a/b/ src/x.ts' }), /read-only/);
   assert.match(readOnlyReason(root, 'hecpack:reviewer', 'Bash', { command: 'git stash' }), /read-only/);
+  assert.match(readOnlyReason(root, 'hecpack:reviewer', 'Bash', { command: 'git -C . add a.ts' }), /read-only/, 'behind a global flag');
+  assert.equal(readOnlyReason(root, 'hecpack:reviewer', 'Bash', { command: 'git -C /tmp/clone checkout main' }), undefined, 'a repository outside');
   assert.match(readOnlyReason(root, 'hecpack:reviewer', 'Bash', { command: 'echo x > $OUT' }), /unknown/);
   assert.equal(readOnlyReason(root, 'hecpack:reviewer', 'Bash', { command: 'git diff HEAD -- src | head' }), undefined);
   assert.equal(readOnlyReason(root, 'hecpack:reviewer', 'Bash', { command: 'node x.mjs > /tmp/out.txt' }), undefined, 'a scratch file outside');
   assert.equal(readOnlyReason(root, 'hecpack:thinker', 'Bash', { command: 'mkdir -p tmp/thinker && echo 1 > tmp/thinker/p.mjs' }), undefined, 'its own probes');
   assert.match(readOnlyReason(root, 'hecpack:thinker', 'Write', { file_path: join(root, 'src/a.ts') }), /except tmp\/thinker/);
+  for (const agent of ['hecpack:design-lead', 'hecpack:designer']) {
+    assert.equal(readOnlyReason(root, agent, 'Write', { file_path: join(root, 'tmp/design/cart/spec.md') }), undefined, agent);
+    assert.match(readOnlyReason(root, agent, 'Write', { file_path: join(root, 'src/Cart.tsx') }), /except tmp\/design/, agent);
+  }
   assert.equal(readOnlyReason(root, 'hecpack:builder', 'Bash', { command: 'echo x > a.txt' }), undefined, 'the builder writes');
   assert.equal(hook(root, { tool_name: 'Bash', agent_type: 'hecpack:slice-reviewer', tool_input: { command: 'rm src/a.ts' } }).permissionDecision, 'deny');
 });

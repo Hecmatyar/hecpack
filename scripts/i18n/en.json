@@ -19,13 +19,12 @@
     "tryit": "Try it in a throwaway copy of the project",
     "copy": "Copy",
     "copied": "Copied",
-    "planned": "planned",
     "on": "on",
-    "toWrite": "to write",
-    "docsOff": "not set up",
+    "ownRules": "the project's own code and docs",
     "create": "create",
     "update": "update",
     "same": "no change",
+    "kept": "kept as edited",
     "lite": "Lite",
     "standard": "Standard",
     "deep": "Deep",
@@ -33,13 +32,20 @@
     "recommended": "recommended",
     "agents": "Agents: {list}",
     "docs": "Rules already in this project",
+    "docsDropped": {
+      "one": "{n} more rule document was not read, in:",
+      "other": "{n} more rule documents were not read, in:"
+    },
     "docsNote": "/hecpack:init reads these and tells you what to carry over and what conflicts with hecpack; nothing is replaced without your word.",
     "lines": {
       "one": "{n} line",
       "other": "{n} lines"
     },
-    "optional": "optional",
-    "modules": "Optional modules",
+    "modules": "For several sessions in one folder",
+    "moduleInfo": {
+      "queue": "queue: checks, e2e runs and builds wait their turn, one at a time",
+      "claims": "claims: a file one session claimed is not edited by another"
+    },
     "kinds": {
       "language": "language",
       "framework": "framework",
@@ -78,8 +84,8 @@
     },
     "info": {
       "lite": "Session rules, triage, the code rules, the stack and validation commands: the session codes itself; the checker agent.",
-      "standard": "Lite plus the builder (plans, codes and validates each task while the session orchestrates), the reviewer for M tasks, the thinker, the slice review, the backlog and the project map; the design lead and the designer when the stack has UI, the e2e runner when it has an e2e suite.",
-      "deep": "Standard plus the chain of chats with context-size reminders, sub-sessions with a coordinator and audit fix batches."
+      "standard": "Lite plus the builder (plans, codes and validates each task while the session orchestrates), the reviewer for M tasks, the thinker, the slice review, the backlog, the project map and the chain of chats with context-size reminders; the design lead and the designer when the stack has UI, the e2e runner when it has an e2e suite.",
+      "deep": "Standard plus a coordinator session of its own ([coord]) and audit fix batches."
     },
     "warn": {
       "hooks": "The project already runs its own hooks on {events}. With hecpack on, both run and the rules may load twice; keep one source per rule.",
@@ -87,10 +93,11 @@
       "existing": "hecpack is already set up here; the diff compares with the current files."
     },
     "notes": {
-      "config": "level, language, thresholds, models per agent",
-      "backlog": "improvements, tech debt and plans, kept as you edit them",
+      "config": "level, language, thresholds, models per agent, what asks first (guards)",
+      "backlog": "improvements, tech debt, manual checks and plans, kept as you edit them",
       "contextMap": "which rules load for which task and agent",
-      "stack": "technologies, versions, validation, gaps",
+      "stack": "technologies, checks, e2e, localization, design source, pins",
+      "release": "what is live, environments by name, deploy order, versions",
       "projectMap": "folder index to fill in",
       "claudeMd": "one short section pointing to hecpack",
       "codeMode": "Code Mode on for your own sessions (one env key; the rest kept)"
@@ -278,6 +285,7 @@
     "sub": "What reaches each mode of the main session and each agent at start, and what it may read by link. {map} Built on {date}; tokens are an estimate, characters / 4.",
     "mapOf": "Context map: {path}.",
     "noMap": "hecpack is not set up here: the page shows what Claude Code loads by itself and the project's own agents.",
+    "behind": "The generated files are behind the project: {items}. /hecpack:init refreshes them.",
     "fInMap": "Files in the map",
     "fInMapN": "{a} of {b} .md in the project",
     "fInMapPlugin": "plus {n} from hecpack",

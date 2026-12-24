@@ -90,17 +90,17 @@ document.title = t.title;
 const state = {
   level: REPORT.selection.level,
   techs: new Set(REPORT.selection.techs),
-  modules: new Set(),
+  modules: new Set(REPORT.selection.modules ?? []),
   without: new Set(REPORT.selection.without ?? []),
 };
 const fill = (text, values = {}) => String(text).replace(/\{(\w+)\}/g, (_, key) => values?.[key] ?? '');
 const esc = (text) => String(text ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 const chip = (source) => {
-  if (source.kind === 'pack') return `<span class="chip pack" title="${esc(source.description)}">${esc(source.label)} <span class="tag">${t.planned}</span></span>`;
+  if (source.kind === 'pack') return `<span class="chip pack" title="${esc(source.description)}">${esc(source.label)}</span>`;
   if (source.kind === 'plugin') return `<span class="chip">${esc(source.label)} <span class="tag">${t.on}</span></span>`;
-  if (source.kind === 'docs') return `<span class="chip">context7${source.enabled ? '' : ` <span class="tag">${t.docsOff}</span>`}</span>`;
-  return `<span class="chip" title="${esc(source.description)}">${esc(source.label)} <span class="tag">${t.toWrite}</span></span>`;
+  if (source.kind === 'docs') return `<span class="chip">context7</span>`;
+  return `<span class="chip" title="${esc(source.description)}">${esc(source.label)}</span>`;
 };
 
 const diffHtml = (diff) => diff.split('\n').filter((line, i, all) => i < all.length - 1 || line).map((line) => {
@@ -114,8 +114,9 @@ const commands = () => {
   const techArg = picked.length === all.length ? '' : ` --techs ${picked.join(',')}`;
   const moduleArg = state.modules.size ? ` --modules ${[...state.modules].join(',')}` : '';
   const withoutArg = state.without.size ? ` --without ${[...state.without].map((id) => id.replace(/^hecpack:/, '')).join(',')}` : '';
-  const rerun = `/hecpack:preview --level ${state.level}${techArg}${withoutArg}`;
-  return { rerun, tryit: `${rerun} --try`, init: `/hecpack:init --level ${state.level}${techArg}${moduleArg}${withoutArg}` };
+  const liveArg = REPORT.selection.live ? ` --live ${REPORT.selection.live}` : '';
+  const rerun = `/hecpack:preview --level ${state.level}${techArg}${withoutArg}${liveArg}`;
+  return { rerun, tryit: `${rerun} --try`, init: `/hecpack:init --level ${state.level}${techArg}${moduleArg}${withoutArg}${liveArg}` };
 };
 
 const cmd = (text) => `<div class="cmd"><code>${esc(text)}</code><button data-copy="${esc(text)}">${t.copy}</button></div>`;
@@ -184,7 +185,7 @@ const render = () => {
             <td><input type="checkbox" data-tech="${esc(tech.id)}" ${state.techs.has(tech.id) ? 'checked' : ''} aria-label="${esc(tech.label)}"></td>
             <td><div class="tech">${esc(tech.label)}</div><div class="ver">${esc(tech.version ?? '')} <span class="kind">${esc(t.kinds[tech.kind] ?? tech.kind)}</span></div></td>
             <td class="evidence hide-sm">${tech.evidence.map(esc).join('<br>')}</td>
-            <td><div class="chips">${tech.sources.map(chip).join('')}</div></td>
+            <td><div class="chips">${tech.sources.map(chip).join('') || `<span class="note">${t.ownRules}</span>`}</div></td>
           </tr>`).join('')}
       </table></div>
     </section>
@@ -196,6 +197,7 @@ const render = () => {
           <td class="note">${doc.headings.slice(0, 6).map(esc).join(' · ')}</td>
           <td><div class="chips">${doc.topics.map((topic) => `<span class="chip">${esc(t.topicNames[topic] ?? topic)}</span>`).join('')}</div></td></tr>`).join('')}
       </table></div>
+      ${REPORT.docsDropped?.count ? `<p class="note">${esc(count(t.docsDropped, REPORT.docsDropped.count))} ${Object.entries(REPORT.docsDropped.folders).map(([folder, n]) => esc(`${folder} (${n.toLocaleString(L.lang)})`)).join(', ')}</p>` : ''}
     </section>` : ''}
     ${auditHtml(REPORT.audit)}
     <section>
@@ -205,17 +207,16 @@ const render = () => {
     <section>
       <h2>${t.files}</h2>
       <p class="levelinfo">${esc(t.info[state.level] ?? level.info)}<br><span class="tag">${esc(fill(t.agents, { list: (level.agents ?? []).filter((agent) => ![...state.without].some((id) => id === agent || (REPORT.leftOutWith?.[id] ?? []).includes(agent))).join(', ') }))}</span></p>
-      ${level.files.filter((file) => !file.module || state.modules.has(file.module)).map((file) => `
+      ${level.files.map((file) => `
         <details class="file">
-          <summary><span class="badge ${file.action}">${t[file.action]}</span><span class="path">${esc(file.path)}</span>${file.module ? `<span class="tag">${t.optional}: ${esc(file.module)}</span>` : ''}
-            <span class="counts"><span class="a">+${file.added}</span> <span class="d">-${file.removed}</span></span><span class="note">${esc(t.notes[file.id] ?? file.note)}</span></summary>
+          <summary><span class="badge ${file.locked ? 'same' : file.action}">${file.locked ? t.kept : t[file.action]}</span><span class="path">${esc(file.path)}</span>            <span class="counts"><span class="a">+${file.added}</span> <span class="d">-${file.removed}</span></span><span class="note">${esc(t.notes[file.id] ?? file.note)}</span></summary>
           <pre>${diffHtml(file.diff)}</pre>
         </details>`).join('')}
     </section>
-    ${Object.keys(REPORT.modules ?? {}).length ? `<section>
+    <section>
       <h2>${t.modules}</h2>
-      <div class="chips">${Object.entries(REPORT.modules).map(([id, m]) => `<label class="chip" title="${esc(m.description)}"><input type="checkbox" data-module="${esc(id)}" ${state.modules.has(id) ? 'checked' : ''}>${esc(m.label)}</label>`).join('')}</div>
-    </section>` : ''}
+      <div class="chips">${Object.entries(t.moduleInfo).map(([id, text]) => `<label class="chip"><input type="checkbox" data-module="${esc(id)}" ${state.modules.has(id) ? 'checked' : ''}>${esc(text)}</label>`).join('')}</div>
+    </section>
     <section>
       <h2>${t.commands}</h2>
       <div class="label">${t.initLabel}</div>${cmd(c.init)}

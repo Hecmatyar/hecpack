@@ -4,7 +4,8 @@
 // name picks the files; an untagged prompt gets the default type plus types whose keywords it contains.
 // One hook output is capped at 10,000 chars, so the files are packed into parts and the hook is registered
 // once per part (`--part N`, HOOK_PARTS times in hooks/hooks.json); each part computes the layout itself, so
-// the parallel processes never race. A part with nothing to carry prints nothing.
+// the parallel processes never race. The order they arrive in is not ours, so each part says its number and that
+// it may come out of order. A part with nothing to carry prints nothing.
 // In a pane (role.mjs) the first prompt gets the role instead: its agent file, core/worker.md and the rule set
 // of that agent; tags and keywords in a brief change nothing there.
 // A project without the context map is not set up by hecpack: the hook stays silent.
@@ -29,9 +30,18 @@ export const PLUGIN_ROOT = resolve(
     fileURLToPath(new URL('../..', import.meta.url)),
 );
 export const MANIFEST = '.claude/hecpack/context-map.json';
-// How many times hooks/hooks.json registers the hook per event: up to 8 × ~9.8k chars of rules.
-export const HOOK_PARTS = 8;
+// How many times hooks/hooks.json registers the hook per event: up to 14 × ~9.8k chars of rules.
+export const HOOK_PARTS = 14;
+// Files the map may name before the project has them (or after it dropped them): skipped without a word. Any
+// other missing file is a failure the agent hears of.
+export const OPTIONAL = new Set([
+  '.claude/hecpack/release.md',
+  '.claude/hecpack/patterns/README.md',
+]);
+// Room a part may leave empty to end at a `## ` heading instead of between two list items.
+const HEADING_SLACK = 600;
 const PLUGIN_PREFIX = 'hecpack:';
+const CONTINUED = ' (continued)';
 // Another session's state files older than a week are removed when any session starts.
 const STALE_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -65,29 +75,37 @@ const hasWord = (text, word) =>
     'u',
   ).test(text);
 
-// Output parts: the files of the types in order, without repeats and without the `skip` ones.
+// Output parts: the files of the types in order, without repeats and without the `skip` ones. The text flows:
+// a file starts in the room the one before left, and one that does not fit goes on in the next part.
 export const planParts = ({ manifest, specs, skip = [], root }) => {
-  const seen = new Set(skip);
-  const chunks = [];
-  for (const spec of specs) {
-    if (seen.has(spec)) continue;
-    seen.add(spec);
-    for (const text of splitToFit(readSpec(root, spec), manifest.limit - 200)) {
-      chunks.push(`=== ${spec} ===\n${text.trim()}\n`);
-    }
-  }
+  const size = manifest.limit - 200;
   const parts = [];
-  for (const chunk of chunks) {
-    const last = parts.at(-1);
-    if (
-      last !== undefined &&
-      last.length + chunk.length + 1 <= manifest.limit - 200
-    ) {
-      parts[parts.length - 1] = `${last}\n${chunk}`;
-    } else {
-      parts.push(chunk);
+  let part = '';
+  for (const spec of new Set(specs)) {
+    if (skip.includes(spec)) continue;
+    if (OPTIONAL.has(spec) && !existsSync(resolveSpecPath(root, spec))) continue;
+    let rest = readSpec(root, spec).trim();
+    let head = `=== ${spec} ===\n`;
+    while (rest) {
+      const start = `${part && '\n'}${head}`;
+      const room = size - part.length - start.length - 1;
+      let at = rest.length <= room ? rest.length : cutAt(rest, room);
+      // A block longer than a whole part is cut at a line end.
+      if (at <= 0 && !part) at = rest.lastIndexOf('\n', room);
+      if (at > 0) {
+        part += `${start}${rest.slice(0, at).trim()}\n`;
+        rest = rest.slice(at).trim();
+        head = `=== ${spec}${CONTINUED} ===\n`;
+      } else if (!part) {
+        throw new Error(`${spec}: a line over ${room} chars has no place to split`);
+      }
+      if (rest) {
+        parts.push(part);
+        part = '';
+      }
     }
   }
+  if (part) parts.push(part);
   return parts;
 };
 
@@ -95,12 +113,16 @@ export const planParts = ({ manifest, specs, skip = [], root }) => {
 export const renderPart = ({ parts, part, count, label }) => {
   const text = parts[part - 1];
   if (text === undefined || part > count) return '';
-  const head = `Project rules auto-loaded for ${label} (part ${part} of ${Math.min(parts.length, count)}), binding like CLAUDE.md:\n\n`;
+  const total = Math.min(parts.length, count);
+  const order = total > 1 ? '; parts may arrive in any order, read them by number' : '';
+  const head = `Project rules auto-loaded for ${label} (part ${part} of ${total}${order}), binding like CLAUDE.md:\n\n`;
   const rest =
     part === count && parts.length > count
       ? `\nMore mandatory rules did not fit the hook parts; read them now: ${parts
           .slice(count)
-          .map((extra) => extra.match(/^=== (.+) ===/m)?.[1])
+          .flatMap((extra) => [...extra.matchAll(/^=== (.+) ===$/gm)])
+          .map(([, name]) => name.replace(CONTINUED, ''))
+          .filter((name, index, names) => names.indexOf(name) === index)
           .join(', ')}\n`
       : '';
   return head + text + rest;
@@ -150,28 +172,17 @@ const readSpec = (root, spec) => {
     : text;
 };
 
-// Splits a text over the limit at headings, then list items, then paragraphs.
-const splitToFit = (text, limit) => {
-  if (text.length <= limit) return [text];
-  for (const separator of ['\n## ', '\n- ', '\n\n']) {
-    const pieces = text
-      .split(separator)
-      .map((piece, index) => (index ? separator.slice(1) + piece : piece));
-    if (pieces.length < 2) continue;
-    const out = [];
-    for (const piece of pieces) {
-      const last = out.at(-1);
-      if (last !== undefined && last.length + piece.length + 1 <= limit) {
-        out[out.length - 1] = `${last}\n${piece}`;
-      } else {
-        out.push(piece);
-      }
-    }
-    return out.flatMap((piece) =>
-      piece.length > limit ? splitToFit(piece, limit) : [piece],
-    );
-  }
-  throw new Error(`a block of ${text.length} chars has no place to split`);
+// Where a text longer than the room is cut: the last list item or paragraph that fits, or the last `## `
+// heading when it is close to it; never right after a heading, away from its text. 0: nothing fits.
+const cutAt = (text, room) => {
+  if (room <= 0) return 0;
+  const fits = text.slice(0, room + 1);
+  const heading = Math.max(fits.lastIndexOf('\n## '), 0);
+  let item = Math.max(fits.lastIndexOf('\n- '), fits.lastIndexOf('\n\n'), 0);
+  const before = fits.slice(0, item).trimEnd();
+  const lastLine = before.lastIndexOf('\n') + 1;
+  if (/^#+ /.test(before.slice(lastLine))) item = Math.max(lastLine - 1, 0);
+  return heading && item - heading < HEADING_SLACK ? heading : item;
 };
 
 const stateDir = (root) =>

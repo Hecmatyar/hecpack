@@ -16,7 +16,8 @@ import { parseTurn } from '../scripts/lib/delegate/transcript.mjs';
 const PLUGIN = resolve(import.meta.dirname, '..');
 const FAKE = join(PLUGIN, 'tests/fixtures/fake-claude.mjs');
 const temp = () => realpathSync(mkdtempSync(join(tmpdir(), 'hecpack-delegate-')));
-const config = { agentModels: { 'hecpack:builder': { model: 'opus', effort: 'high', efforts: ['high', 'xhigh'] }, 'hecpack:thinker': { model: 'fable', fallback: { model: 'opus', effort: 'xhigh' } } } };
+// The thresholds in tokens, so the environment's own compaction window changes nothing.
+const config = { thresholds: { builderFollowUp: 200000, agentCheckpoint: 300000 }, agentModels: { 'hecpack:builder': { model: 'opus', effort: 'high', efforts: ['high', 'xhigh'] }, 'hecpack:thinker': { model: 'fable', fallback: { model: 'opus', effort: 'xhigh' } } } };
 
 test('a pane is known by its environment, starts no roles and gets its role, the pane rules and the rule set', () => {
   assert.equal(paneAgent({ HECPACK_ROLE: 'worker', HECPACK_AGENT: 'builder' }), 'hecpack:builder');
@@ -35,16 +36,21 @@ test('the model and effort come from the role row, and an override outside it is
   assert.deepEqual(paneModel(config, 'builder', { effort: 'xhigh' }), { model: 'opus', effort: 'xhigh' });
   assert.deepEqual(paneModel(config, 'thinker'), { model: 'fable', effort: 'high' });
   assert.deepEqual(paneModel(config, 'thinker', { model: 'opus' }), { model: 'opus', effort: 'xhigh' });
+  const balanced = { budget: 'balanced', agentModels: { 'hecpack:builder': { model: 'sonnet', effort: 'high', risky: { model: 'opus', effort: 'xhigh' } } } };
+  assert.deepEqual(paneModel(balanced, 'builder'), { model: 'sonnet', effort: 'high' });
+  assert.deepEqual(paneModel(balanced, 'builder', { model: 'opus' }), { model: 'opus', effort: 'xhigh' });
   assert.throws(() => paneModel(config, 'builder', { model: 'haiku' }), /runs on opus/);
   assert.throws(() => paneModel(config, 'builder', { effort: 'low' }), /high or xhigh/);
 });
 
-test('follow-ups stop at the thresholds of the config', () => {
-  assert.equal(followUpRefusal(150000, 'x'), undefined);
-  assert.match(followUpRefusal(210000, 'x'), /size: S/);
-  assert.equal(followUpRefusal(210000, 'rename it\nsize: S\n'), undefined);
-  assert.match(followUpRefusal(280000, 'size: S'), /fresh pane/);
-  assert.match(followUpRefusal(110000, 'x', { builderFollowUp: 100000 }), /size: S/);
+test('follow-ups stop at the thresholds of the config, shares of the compaction point or tokens', () => {
+  const at = (context, text, thresholds) => followUpRefusal(context, text, thresholds, 367000);
+  assert.equal(at(150000, 'x'), undefined);
+  assert.match(at(210000, 'x'), /size: S/);
+  assert.equal(at(210000, 'rename it\nsize: S\n'), undefined);
+  assert.match(at(280000, 'size: S'), /fresh pane/);
+  assert.match(at(110000, 'x', { builderFollowUp: 100000 }), /size: S/);
+  assert.match(followUpRefusal(100000, 'x', undefined, 167000), /size: S/);
 });
 
 test('only a list in the place of the input line is a question', () => {

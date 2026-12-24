@@ -1,6 +1,6 @@
 {
   "name": "hecpack",
-  "description": "hecpack: a Claude Code workflow kit",
+  "description": "hecpack: a development workflow for Claude Code, any stack, React first",
   "owner": {
     "name": "hecmatyar"
   },
@@ -8,7 +8,7 @@
     {
       "name": "hecpack",
       "source": "./",
-      "description": "Task triage, builder and reviewer agents, thinker and design agents, per-task rule injection, a backlog, handoff across compactions; /hecpack:init guided setup, /hecpack:preview dry run, /hecpack:slice-review batch review, /hecpack:metrics before/after."
+      "description": "A development workflow for any stack, React first: triage, builder, reviewer and thinker agents, rules loaded per task, guards before risky commands, validation of what a change reaches, architecture checks, handoff across compactions. Start with /hecpack:preview (writes nothing), then /hecpack:init."
     }
   ]
 }

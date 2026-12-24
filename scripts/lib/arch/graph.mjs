@@ -6,8 +6,12 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CODE_FILE, importsOf, resolveFile, resolveImport } from '../code/source.mjs';
+import { within } from '../layout.mjs';
 
 export const TEST_FILE = /(?:\.(?:test|spec|integration|stories|story|e2e)\.[cm]?[jt]sx?$|(?:^|\/)(?:__tests__|__mocks__|[\w.-]*-e2e|e2e|test|tests)\/|\.d\.ts$)/;
+export const INDEX = /(?:^|\/)index\.[cm]?[jt]sx?$/;
+// A test, not the stories, mocks and declaration files TEST_FILE also leaves out of the graph.
+export const isTest = (path) => CODE_FILE.test(path) && TEST_FILE.test(path) && !/\.(?:stories|story)\.|\.d\.ts$|(?:^|\/)__mocks__\//.test(path);
 const RELATIVE = /^\.\.?(\/|$)/;
 const BUILTIN = /^(?:node:|bun:)/;
 
@@ -32,9 +36,33 @@ export const placeOf = (layout, path) => {
   return { project, unit: slash < 0 ? src.replace(/\/$/, '') || '.' : `${src}${rest.slice(0, slash)}`, inner: slash < 0 ? '' : rest.slice(slash + 1) };
 };
 
+// (from, specifier) → { target }: the project file it names, or { target: null, external } for a package from outside.
+export const createResolver = ({ layout, tree }) => {
+  const exists = (path) => !!resolveFile(tree.fileSet, path, layout.platforms) || tree.dirs.has(path);
+  return (from, specifier) => {
+    if (RELATIVE.test(specifier)) return { target: resolveImport(tree.fileSet, from, specifier, layout.platforms) };
+    if (BUILTIN.test(specifier)) return { target: null };
+    const alias = layout.resolveAlias(from, specifier, exists);
+    return alias ? { target: resolveFile(tree.fileSet, alias.target, layout.platforms) } : { target: null, external: packageName(specifier) };
+  };
+};
+
+export const platformOf = (layout, path) => layout.platforms.find((platform) => new RegExp(`\\.${platform}\\.[cm]?[jt]sx?$`).test(path)) ?? null;
+
+// Only an import can bring the file in: it sits inside a src folder (scripts and tools outside src are entry
+// points), below its top, and is no entry, route, index, config or platform file (the bundler picks those).
+export const reachedByImport = (node, layout) =>
+  !!node.inner &&
+  /(?:^|\/)src\//.test(node.path) &&
+  !INDEX.test(node.path) &&
+  !/\.config\.[cm]?[jt]s$/.test(node.path) &&
+  !platformOf(layout, node.path) &&
+  !layout.entries.has(node.path) &&
+  !layout.routes.some((dir) => within(node.path, dir));
+
 // → { nodes: Map path → { path, project, unit, lines, ui, imports: [{ target, line, typeOnly }],
-// external: Set, dependents: Set }, files }.
-export const buildGraph = ({ root, layout, tree, source }) => {
+// external: Set, dependents: Set }, files }. imports: a file's imports when the caller keeps them (cache.mjs).
+export const buildGraph = ({ root, layout, tree, source, imports = (path) => importsOf(source(path)) }) => {
   const files = tree.files.filter((path) => CODE_FILE.test(path) && !TEST_FILE.test(path));
   const nodes = new Map();
   for (const path of files) {
@@ -49,19 +77,12 @@ export const buildGraph = ({ root, layout, tree, source }) => {
       dependents: new Set(),
     });
   }
-  const exists = (path) => !!resolveFile(tree.fileSet, path, layout.platforms) || tree.dirs.has(path);
+  const resolveModule = createResolver({ layout, tree });
   for (const node of nodes.values()) {
     const seen = new Set();
-    for (const entry of importsOf(source(node.path))) {
-      const { specifier } = entry;
-      let target = null;
-      if (RELATIVE.test(specifier)) {
-        target = resolveImport(tree.fileSet, node.path, specifier, layout.platforms);
-      } else if (!BUILTIN.test(specifier)) {
-        const alias = layout.resolveAlias(node.path, specifier, exists);
-        if (alias) target = resolveFile(tree.fileSet, alias.target, layout.platforms);
-        else node.external.add(packageName(specifier));
-      }
+    for (const entry of imports(node.path)) {
+      const { target, external } = resolveModule(node.path, entry.specifier);
+      if (external) node.external.add(external);
       if (!target || !nodes.has(target) || target === node.path) continue;
       const key = `${target}:${entry.typeOnly}`;
       if (seen.has(key)) continue;

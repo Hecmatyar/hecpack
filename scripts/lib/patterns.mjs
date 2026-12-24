@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { dirname, join, posix } from 'node:path';
 import { TEST_FILE } from './arch/graph.mjs';
 import { LAYER_GROUPS, ROLE_RANK, SHARED_UI } from './arch/rules.mjs';
+import { OTHER_CODE, OTHER_TEST, testedName } from './code/other.mjs';
 import { CODE_FILE } from './code/source.mjs';
 import { readTree } from './code/tree.mjs';
 import { fmPaths, frontmatter } from './context-tree.mjs';
@@ -18,8 +19,9 @@ import { findWorkspaces, readJson, SKIP_DIRS } from './detect.mjs';
 import { readLayout, within } from './layout.mjs';
 
 export const RECIPES_DIR = '.claude/rules/hecpack';
-// A role with fewer code files than this gets no recipe of its own: there is no pattern to read off yet.
-export const MIN_FILES = 3;
+// A role with fewer files of its main type than this gets a recipe only when it is named (--refresh): there is no
+// pattern to read off yet.
+export const MIN_FILES = 2;
 const MAX_GLOBS = 6;
 const MAX_DIRS = 10;
 
@@ -46,7 +48,10 @@ const IGNORED = new Set([...SKIP_DIRS, 'fixtures', '__fixtures__', '__mocks__', 
 const ignored = (path) => path.split('/').some((part) => IGNORED.has(part) || (part.startsWith('.') && part !== '.maestro'));
 const UNIT_TEST = /\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)__tests__\//;
 const E2E_FILE = /\.(?:[cm]?[jt]sx?|ya?ml)$/;
-const BARREL = /(?:^|\/)index\.[cm]?[jt]sx?$/;
+const BARREL = /(?:^|\/)(?:index\.[cm]?[jt]sx?|__init__\.py)$/;
+const isSource = (path) => (CODE_FILE.test(path) || OTHER_CODE.test(path)) && !TEST_FILE.test(path) && !OTHER_TEST.test(path);
+// A test by its name; the helpers beside it (conftest.py, setup.ts) are none.
+const isUnitTest = (path) => (CODE_FILE.test(path) ? UNIT_TEST.test(path) : OTHER_CODE.test(path) && OTHER_TEST.test(path) && !/(?:^|\/)conftest\.py$/.test(path));
 
 const outermost = (dirs) => [...new Set(dirs)].filter((dir) => !dirs.some((other) => other !== dir && within(dir, other))).sort();
 
@@ -91,14 +96,19 @@ const roleDirs = (role, tree, layout) => {
 const filesOf = (role, dirs, tree, e2eDirs) => {
   const inside = (path) => dirs.some((dir) => within(path, dir));
   if (role.id === 'tests') {
-    return tree.files.filter((path) => !ignored(path) && CODE_FILE.test(path) && UNIT_TEST.test(path) && !/\.e2e\./.test(path) && !e2eDirs.some((dir) => within(path, dir)));
+    return tree.files.filter((path) => !ignored(path) && isUnitTest(path) && !/\.e2e\./.test(path) && !e2eDirs.some((dir) => within(path, dir)));
   }
   if (role.id === 'e2e') return tree.files.filter((path) => inside(path) && !ignored(path) && E2E_FILE.test(path));
-  return tree.files.filter((path) => inside(path) && !ignored(path) && CODE_FILE.test(path) && !TEST_FILE.test(path));
+  return tree.files.filter((path) => inside(path) && !ignored(path) && isSource(path));
 };
 
 // Unit test globs from the suffixes the project uses: **/*.test.{ts,tsx}, **/__tests__/**/*.
-const testGlobs = (files) => {
+const testGlobs = (all) => {
+  const files = all.filter((path) => CODE_FILE.test(path));
+  const others = all.filter((path) => !CODE_FILE.test(path)).map((path) => {
+    const name = posix.basename(path);
+    return /^test_/.test(name) ? `**/test_*${posix.extname(name)}` : `**/*${/(?:_test|_spec|Tests?)\.\w+$/.exec(name)?.[0] ?? name}`;
+  });
   const kinds = new Map();
   let folder = false;
   for (const path of files) {
@@ -111,7 +121,7 @@ const testGlobs = (files) => {
     return `**/*.${kind}.${list.length > 1 ? `{${list.join(',')}}` : list[0]}`;
   });
   if (folder) globs.push('**/__tests__/**/*');
-  return globs.sort();
+  return [...new Set([...globs, ...others])].sort();
 };
 
 // The file a test is for: Button.test.tsx, __tests__/Button.spec.ts and Button.ios.tsx all stem to Button.
@@ -121,6 +131,30 @@ const stemOf = (path) =>
     .replace(/\.(?:test|spec)(?=\.[^./]+$)/, '')
     .replace(/\.(?:ios|android|native|web)(?=\.[^./]+$)/, '')
     .replace(/\.[^./]+$/, '');
+
+// → (path) => its test: the one beside it, else the one of its name in a folder of tests (test/cart.test.ts,
+// tests/test_cart.py), when only one source file of the package has that name.
+const TEST_DIR = /(?:^|\/)(?:tests?|__tests__|specs?)\//;
+const createTestFinder = (tree, layout) => {
+  const beside = new Map();
+  const apart = new Map();
+  const sources = new Map();
+  const keyOf = (path, name) => `${layout.projectOf(path)} ${name}`;
+  for (const path of tree.files.filter((file) => !ignored(file))) {
+    if (isUnitTest(path)) {
+      const stem = CODE_FILE.test(path) ? stemOf(path) : posix.join(posix.dirname(path), testedName(path));
+      beside.set(stem, path);
+      if (TEST_DIR.test(path)) apart.set(keyOf(path, posix.basename(stem)), path);
+    } else if (isSource(path)) {
+      const key = keyOf(path, posix.basename(stemOf(path)));
+      sources.set(key, (sources.get(key) ?? new Set()).add(stemOf(path)));
+    }
+  }
+  return (path) => {
+    const key = keyOf(path, posix.basename(stemOf(path)));
+    return beside.get(stemOf(path)) ?? (sources.get(key)?.size === 1 ? apart.get(key) : undefined);
+  };
+};
 
 // Last commit time per file (one git log over recent history), else the file's mtime.
 const commitTimes = (root) => {
@@ -161,17 +195,27 @@ const countLines = (root, path) => {
   }
 };
 
+// Button.test.tsx → .test.tsx, Button.ios.tsx → .tsx
+const typeOf = (path) => /(?:\.(?:test|spec))?\.[^./]+$/.exec(path)?.[0] ?? '';
+
+// How many files the most common type has, barrels aside.
+const mainTypeCount = (files) => {
+  const counts = new Map();
+  for (const path of files) if (!BARREL.test(path)) counts.set(typeOf(path), (counts.get(typeOf(path)) ?? 0) + 1);
+  return Math.max(0, ...counts.values());
+};
+
 // The 2–3 files to read for a role: typical in kind and size (the role's main file type when it holds half
 // of them or more; within half to twice the median size, nearest first; no barrel index or stub under 10
 // lines while others exist) and recently changed, from different folders first. items: { path, lines, updated }.
 export const pickRepresentatives = (items, count) => {
   let pool = items.filter((item) => !BARREL.test(item.path) && item.lines >= 10);
+  if (pool.length < count) pool = items.filter((item) => !BARREL.test(item.path));
   if (pool.length < count) pool = items;
-  const typeOf = (item) => /\.(?:test|spec)?\.?[^./]+$/.exec(item.path)?.[0] ?? '';
   const types = new Map();
-  for (const item of pool) types.set(typeOf(item), (types.get(typeOf(item)) ?? 0) + 1);
+  for (const item of pool) types.set(typeOf(item.path), (types.get(typeOf(item.path)) ?? 0) + 1);
   const [main, mainCount] = [...types].sort((a, b) => b[1] - a[1])[0] ?? [];
-  if (mainCount * 2 >= pool.length && mainCount >= count) pool = pool.filter((item) => typeOf(item) === main);
+  if (mainCount * 2 >= pool.length && mainCount >= count) pool = pool.filter((item) => typeOf(item.path) === main);
   const sizes = pool.map((item) => item.lines).sort((a, b) => a - b);
   const median = sizes[Math.floor(sizes.length / 2)];
   const typical = pool.filter((item) => item.lines * 2 >= median && item.lines <= median * 2);
@@ -246,14 +290,13 @@ const projectRules = (root, tree) =>
 const loadProject = (root) => ({ layout: readLayout(root, findWorkspaces(root, readJson(join(root, 'package.json')))), tree: readTree(root) });
 
 // The listing the skill reads: roles worth a recipe with their representatives, smaller ones in one line each.
-// only: one role id (--refresh).
+// only: one role id (--refresh), listed in full however small it is.
 export const findRoles = (root, { only } = {}) => {
   if (only && !ROLES.some((role) => role.id === only)) throw new Error(`unknown role: ${only} (roles: ${ROLES.map((role) => role.id).join(', ')})`);
   const { layout, tree } = loadProject(root);
   const times = commitTimes(root);
   const e2eDirs = roleDirs(ROLES.find((role) => role.id === 'e2e'), tree, layout);
-  const testFor = new Map();
-  for (const path of tree.files) if (UNIT_TEST.test(path) && CODE_FILE.test(path) && !ignored(path)) testFor.set(stemOf(path), path);
+  const testFor = createTestFinder(tree, layout);
   const roles = [];
   const small = [];
   for (const role of ROLES) {
@@ -264,13 +307,14 @@ export const findRoles = (root, { only } = {}) => {
     const rule = `${RECIPES_DIR}/${role.id}.md`;
     const base = {
       id: role.id,
-      label: role.label,
+      // Vue's name for hooks, where the folders use it.
+      label: role.id === 'hooks' && dirs.every((dir) => dir.endsWith('composables')) ? 'Composables' : role.label,
       rule,
       status: recipeStatus(readText(root, rule)),
       paths: role.id === 'tests' ? testGlobs(files) : collapse(dirs).map((glob) => `${glob}/**/*`),
       files: files.length,
     };
-    if (files.length < MIN_FILES) {
+    if (!only && mainTypeCount(files) < MIN_FILES) {
       small.push(base);
       continue;
     }
@@ -281,13 +325,13 @@ export const findRoles = (root, { only } = {}) => {
       ...base,
       dirs: dirs.length > MAX_DIRS ? [...dirs.slice(0, MAX_DIRS), `${dirs.length - MAX_DIRS} more`] : dirs,
       lines: { median: sizes[Math.floor(sizes.length / 2)], max: sizes.at(-1) },
-      ...(testable ? { tested: files.filter((path) => testFor.has(stemOf(path))).length } : {}),
+      ...(testable ? { tested: files.filter((path) => testFor(path)).length } : {}),
       ...(role.id === 'features' ? sliceShape(dirs, files) : {}),
       representatives: pickRepresentatives(items, files.length >= 6 ? 3 : 2).map((item) => ({
         path: item.path,
         lines: item.lines,
         ...(item.updated ? { updated: new Date(item.updated).toISOString().slice(0, 10) } : {}),
-        ...(testable && testFor.has(stemOf(item.path)) ? { test: testFor.get(stemOf(item.path)) } : {}),
+        ...(testable && testFor(item.path) ? { test: testFor(item.path) } : {}),
       })),
     });
   }

@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { contextTree } from '../scripts/lib/context-tree.mjs';
 import { collapse, composeRecipe, pickRepresentatives, recipeStatus } from '../scripts/lib/patterns.mjs';
-import { run } from '../scripts/patterns.mjs';
+import { parseOptions, readDrafts, run } from '../scripts/patterns.mjs';
 import { claudeHome, FIXTURES, PLUGIN, scratch } from './helpers.mjs';
 
 const lines = (count) => 'export const x = 1;\n'.repeat(count);
@@ -45,7 +45,7 @@ test('ts-vite: role folders by name, unit tests by file name, e2e apart, small r
   const root = project('ts-vite', VITE, { 'src/components/Modal.tsx': 10, 'src/components/Button.tsx': 100, 'src/components/Card.tsx': 1000 });
   const listing = run({ root });
   const byId = Object.fromEntries(listing.roles.map((role) => [role.id, role]));
-  assert.deepEqual(Object.keys(byId).sort(), ['api', 'components', 'e2e', 'screens']);
+  assert.deepEqual(Object.keys(byId).sort(), ['api', 'components', 'e2e', 'hooks', 'screens']);
   assert.deepEqual(byId.screens.paths, ['src/pages/**/*']);
   assert.deepEqual(byId.components.paths, ['src/components/**/*']);
   assert.equal(byId.components.files, 4, 'the test file is not a component');
@@ -54,10 +54,30 @@ test('ts-vite: role folders by name, unit tests by file name, e2e apart, small r
   assert.equal(byId.e2e.files, 3);
   assert.equal(byId.components.rule, '.claude/rules/hecpack/components.md');
   assert.equal(byId.components.status, 'missing');
-  // hooks has two files and the unit tests one (the e2e specs are not unit tests): too few for a recipe.
-  assert.deepEqual(listing.small.map((role) => [role.id, role.files]), [['hooks', 2], ['tests', 1]]);
+  // One unit test (the e2e specs are not unit tests): too few for a recipe.
+  assert.deepEqual(listing.small.map((role) => [role.id, role.files]), [['tests', 1]]);
   assert.deepEqual(listing.small.find((role) => role.id === 'tests').paths, ['**/*.test.tsx']);
   assert.ok(!existsSync(join(root, '.claude')), 'the listing writes nothing');
+});
+
+test('two files of the main type make a recipe; a smaller role is listed in full when named', () => {
+  const root = project('ts-vite', { 'src/components/Button.tsx': lines(30), 'src/components/index.ts': "export * from './Button';\n", 'src/hooks/useA.ts': lines(12), 'src/hooks/useB.ts': lines(12) });
+  const listing = run({ root });
+  assert.deepEqual([listing.roles.map((role) => role.id), listing.small.map((role) => role.id)], [['hooks'], ['components']], 'a barrel does not count');
+  const [named] = run({ root, refresh: 'components' }).roles;
+  assert.equal(named.representatives[0].path, 'src/components/Button.tsx');
+});
+
+test('the drafts come from a file', () => {
+  const root = project('ts-vite', VITE);
+  const file = join(scratch(), 'drafts.json');
+  writeFileSync(file, '{"hooks": "# Hooks"}');
+  const options = parseOptions(['--project', root, '--write', '--drafts', file]);
+  assert.equal(options.draftsFile, file);
+  assert.deepEqual(run({ ...options, drafts: readDrafts(file) }).written.map((item) => item.result), ['written']);
+  writeFileSync(file, '{');
+  assert.throws(() => readDrafts(file), /drafts\.json are not valid JSON/);
+  assert.throws(() => parseOptions(['--drafts', file]), /goes with --write/);
 });
 
 test('representatives: typical size first, no barrel or outlier, with their test', () => {
@@ -146,4 +166,26 @@ test('a recipe is written only with --write, marked so an edit shows, and an edi
   assert.equal(same.written[0].result, 'same', 'only the date differs');
   assert.equal(recipeStatus(composeRecipe({ paths: ['a/**/*'], body: '# A', date: '2026-12-08' })), 'generated');
   assert.equal(recipeStatus('# Hand-written\n'), 'edited');
+});
+
+test('other languages: Python and Go files and tests count, package markers are no representatives', () => {
+  const root = project('ts-vite', {
+    'svc/services/__init__.py': '', 'svc/services/cart.py': 'x = 1\n', 'svc/services/order.py': 'x = 1\n', 'svc/api/order.py': 'x = 1\n',
+    'tests/conftest.py': '', 'tests/test_cart.py': '', 'tests/test_order.py': '', 'store/store.go': '', 'store/store_test.go': '',
+  });
+  const byId = Object.fromEntries(run({ root }).roles.map((role) => [role.id, role]));
+  assert.deepEqual(byId.api.representatives.map((item) => [item.path, item.test]).sort(), [['svc/api/order.py', undefined], ['svc/services/cart.py', 'tests/test_cart.py']]);
+  assert.equal(byId.api.tested, 1, 'two files called order: whose test it is cannot be told');
+  assert.deepEqual([byId.tests.files, byId.tests.paths], [3, ['**/*_test.go', '**/test_*.py']]);
+});
+
+test('a test in a folder of tests is found by name; Vue composables keep their name', () => {
+  const root = project('ts-vite', {
+    'src/services/cart.ts': lines(12), 'src/services/order.ts': lines(12), 'test/cart.test.ts': lines(3),
+    'src/composables/useA.ts': lines(12), 'src/composables/useB.ts': lines(12),
+  });
+  const byId = Object.fromEntries(run({ root }).roles.map((role) => [role.id, role]));
+  assert.equal(byId.api.tested, 1);
+  assert.equal(byId.api.representatives.find((item) => item.path.endsWith('cart.ts')).test, 'test/cart.test.ts');
+  assert.equal(byId.hooks.label, 'Composables');
 });

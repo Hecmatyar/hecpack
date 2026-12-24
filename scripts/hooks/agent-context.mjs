@@ -3,20 +3,17 @@
 // cannot see itself (workflow.md § Builder and review; the agent files' checkpoints). The builder hears at
 // `builderSplit` (its SPLIT check before the first edit) and at `agentCheckpoint` (finish the file, validate,
 // PARTIAL); the read-only agents (reviewer, slice-reviewer, thinker) hear at `agentCheckpoint` (report what
-// they have, with what they did not reach). `thresholds` in .claude/hecpack/config.json, 180k and 300k by
-// default. Each line once per agent run; the context is the last model call of the agent's own transcript
+// they have, with what they did not reach). `thresholds` in .claude/hecpack/config.json, by default shares of
+// the point where the agent's own model gets compacted. Each line once per agent run; the context is the last model call of the agent's own transcript
 // (<session>/subagents/agent-<id>.jsonl beside the session's; a pane's is its session's). The main session, other agents and a project
 // without the config: silent.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { lastContext } from './context-size.mjs';
+import { compactionPoint, lastCall, thresholdAt } from './context-size.mjs';
 import { stateDir } from './handoff.mjs';
 import { paneAgent } from './role.mjs';
-
-const SPLIT = 180000;
-const CHECKPOINT = 300000;
 
 const READ_ONLY_RULE = {
   'hecpack:thinker': 'stop here and send your Stuck report (what you did not reach goes under «Still open»); the caller decides the next round.',
@@ -25,9 +22,9 @@ const READ_ONLY_RULE = {
 };
 
 // The reminder due for this agent at this context, and the lines reminded after it; undefined text when none.
-export const agentReminder = ({ agent, context, thresholds = {}, reminded = [] }) => {
-  const split = thresholds.builderSplit ?? SPLIT;
-  const checkpoint = thresholds.agentCheckpoint ?? CHECKPOINT;
+export const agentReminder = ({ agent, context, thresholds, point, reminded = [] }) => {
+  const split = thresholdAt('builderSplit', thresholds, point);
+  const checkpoint = thresholdAt('agentCheckpoint', thresholds, point);
   const k = Math.round(context / 1000);
   if (context >= checkpoint && !reminded.includes('checkpoint')) {
     const rule =
@@ -63,12 +60,14 @@ const main = () => {
   const root = resolve(process.env.CLAUDE_PROJECT_DIR ?? input.cwd ?? '.');
   const file = join(root, '.claude/hecpack/config.json');
   if (!existsSync(file)) return;
-  const context = pane ? lastContext(input.transcript_path) : lastContext(agentTranscript(input), { sidechain: true });
-  if (context === undefined) return;
-  const config = JSON.parse(readFileSync(file, 'utf8'));
+  const call = pane ? lastCall(input.transcript_path) : lastCall(agentTranscript(input), { sidechain: true });
+  if (!call) return;
+  const { context } = call;
+  const { thresholds } = JSON.parse(readFileSync(file, 'utf8'));
+  const point = compactionPoint({ model: input.model ?? call.model, context, thresholds });
   const stateFile = join(stateDir(), `agent-${String(input.agent_id ?? input.session_id).replace(/[^\w-]/g, '')}.context.json`);
   const state = existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, 'utf8')) : { reminded: [] };
-  const next = agentReminder({ agent, context, thresholds: config.thresholds, reminded: state.reminded });
+  const next = agentReminder({ agent, context, thresholds, point, reminded: state.reminded });
   if (!next.text) return;
   mkdirSync(stateDir(), { recursive: true });
   writeFileSync(stateFile, JSON.stringify({ reminded: next.reminded }));

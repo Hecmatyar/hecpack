@@ -301,10 +301,22 @@ export const createLayout = ({ packages, aliases, configured = [], platforms, ro
   return { packages, aliases, platforms, routes, projectOf, aliasesFor, resolveAlias, expressAlias, libs, entries };
 };
 
+// The declared aliases, each once: packages that inherit the root's config repeat its aliases.
+// → [{ alias, scopes: the packages it is limited to, [] for the whole project }]
+const declaredAliases = (layout) => {
+  const rows = new Map();
+  for (const alias of layout.aliases.filter((item) => !item.implicit)) {
+    const key = `${alias.pattern} ${alias.targets.join(' ')}`;
+    if (!rows.has(key)) rows.set(key, { alias, scopes: [] });
+    rows.get(key).scopes.push(alias.scope);
+  }
+  return [...rows.values()].map(({ alias, scopes }) => ({ alias, scopes: scopes.includes('.') ? [] : scopes }));
+};
+
 // The layout as the scan JSON shows it to the skills.
 export const summarizeLayout = (layout) => ({
   packages: layout.packages.filter((item) => item.dir !== '.').map((item) => ({ dir: item.dir, name: item.name, entry: item.entry })),
-  aliases: layout.aliases.filter((alias) => !alias.implicit).map((alias) => `${alias.pattern} → ${alias.targets.join(' | ')}`),
+  aliases: declaredAliases(layout).map(({ alias }) => `${alias.pattern} → ${alias.targets.join(' | ')}`),
   platforms: layout.platforms,
   routes: layout.routes,
 });
@@ -316,9 +328,8 @@ export const describeLayout = (layout) => {
   const packages = layout.packages
     .filter((item) => item.dir !== '.')
     .map((item) => `${code(item.dir)}${item.name ? ` (${item.name}${item.entry ? `, entry ${code(item.entry)}` : ''})` : ''}`);
-  const aliases = layout.aliases
-    .filter((alias) => !alias.implicit)
-    .map((alias) => `${code(alias.pattern)} → ${alias.targets.map(code).join(' | ')}${alias.scope === '.' ? '' : ` in ${code(alias.scope)}`}`);
+  const aliases = declaredAliases(layout)
+    .map(({ alias, scopes }) => `${code(alias.pattern)} → ${alias.targets.map(code).join(' | ')}${scopes.length ? ` in ${list(scopes.map(code), 5)}` : ''}`);
   const lines = [
     '## Layout',
     '',

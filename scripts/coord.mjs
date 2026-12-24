@@ -9,9 +9,10 @@
 // worktree or fresh report is not a running piece, so it is only counted (--all lists it).
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { handoffNotes } from './lib/handoff.mjs';
 
 export const parseArgs = (argv) => {
   const args = { json: false, all: false };
@@ -62,7 +63,7 @@ export const worktreesOf = (root) => {
 export const coord = ({ project, claudeBin = 'claude', now = Date.now(), all = false }) => {
   const root = resolve(project ?? process.cwd());
   const dir = join(root, 'tmp/handoff');
-  const names = existsSync(dir) ? readdirSync(dir).filter((name) => name.endsWith('.md')) : [];
+  const names = handoffNotes(root);
   const { available, sessions } = sessionsOf(root, claudeBin);
   const worktrees = worktreesOf(root);
   const pieces = names

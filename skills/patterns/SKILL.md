@@ -3,7 +3,7 @@ name: patterns
 description: Draft per-folder recipes from this project's own code (screens, routes, components, feature slices, hooks, stores, forms, data access, unit tests, e2e) and, after the user's yes, keep each as a path-scoped rule in .claude/rules/hecpack/<role>.md that Claude Code loads whenever a session or a subagent reads or edits a file in that folder. Use when the user runs /hecpack:patterns; /hecpack:init runs the same steps.
 argument-hint: "[--refresh <role>] [--force]"
 disable-model-invocation: true
-allowed-tools: Bash(node:*), Read, Glob, Grep, AskUserQuestion
+allowed-tools: Bash(node:*), Read, Write, Glob, Grep, AskUserQuestion
 ---
 
 # hecpack patterns
@@ -16,7 +16,9 @@ A recipe says how a typical file of one folder is built in this project, so the 
 node "${CLAUDE_PLUGIN_ROOT}/scripts/patterns.mjs" --project "${CLAUDE_PROJECT_DIR}" $ARGUMENTS
 ```
 
-The listing writes nothing (`--force` only matters in step 4). The JSON has `roles` (each with `id`, `label`, `rule` (its file), `paths` (the globs it loads for), `files`, `dirs`, `lines` (median and max), `tested` (files with a test of their own), for feature slices `slices` and `shared` (the subfolders most slices have), `representatives` (2–3 typical, recent files, each with its `test` when it has one) and `status`: `missing`, `generated` (as hecpack wrote it, safe to replace) or `edited` (changed since, kept unless `--force`)), `small` (roles with too few files for a recipe yet) and `projectRules` (the project's own path rules, with their globs). No roles: say so in one line and stop.
+The listing writes nothing (`--force` only matters in step 4). The JSON has `roles` (each with `id`, `label`, `rule` (its file), `paths` (the globs it loads for), `files`, `dirs`, `lines` (median and max), `tested` (files with a test of their own), for feature slices `slices` and `shared` (the subfolders most slices have), `representatives` (2–3 typical, recent files, each with its `test` when it has one) and `status`: `missing`, `generated` (as hecpack wrote it, safe to replace) or `edited` (changed since, kept unless `--force`)), `small` (roles with fewer than two files of their main type: no recipe unless the user names one) and `projectRules` (the project's own path rules, with their globs). No roles: say so in one line, name the `small` ones, and stop.
+
+A `small` role the user names is drafted too: run the listing again with `--refresh <role>`, which gives its representatives however few files it has.
 
 Skip a role whose `status` is `edited` unless `--refresh` names it, and a role a project rule already covers (its globs match the same folders): one line each in the report.
 
@@ -49,16 +51,20 @@ One recipe per role, at most about 40 lines, in this shape; leave out a section 
 - <where the test sits, what it renders or calls, the helpers it uses; or that this folder has none>
 ```
 
-Facts only, each seen in the code you read (in two of the files, or stated as true of the exemplar). No rule the code does not show, nothing hecpack's core rules or the project's rules already say, no advice. Paths and names exactly as in the files.
+Facts only, each seen in the code you read (in two of the files, or stated as true of the exemplar). A role with one file: the recipe says it was read from that file alone, and states nothing as the folder's habit. No rule the code does not show, nothing hecpack's core rules or the project's rules already say, no advice. Paths and names exactly as in the files.
 
 ## 4. Confirm and write
 
-Show the drafts, each under its file path and globs, then one `AskUserQuestion`: write them all (recommended), choose which, or not now. A role whose glob looks wrong to the user takes their globs (`paths` in its draft). On a yes, write the chosen ones in one call:
+Show the drafts, each under its file path and globs, then one `AskUserQuestion`: write them all (recommended), choose which, or not now. A role whose glob looks wrong to the user takes their globs (`paths` in its draft). On a yes, write the chosen ones as JSON to `${CLAUDE_PLUGIN_DATA}/patterns/drafts.json` with the Write tool (when a write there is refused, `tmp/hecpack-patterns.json` in the project), each role a string or an object with its own `paths`:
+
+```json
+{"components": "# Components\n\n…", "hooks": {"body": "# Hooks\n\n…", "paths": ["src/hooks/**/*"]}}
+```
+
+Then pass its path, never the JSON itself in the command (Claude Code's shell check blocks it):
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/scripts/patterns.mjs" --project "${CLAUDE_PROJECT_DIR}" [--refresh <role>] --write [--force] <<'JSON'
-{"components": "# Components\n\n…", "hooks": {"body": "# Hooks\n\n…", "paths": ["src/hooks/**/*"]}}
-JSON
+node "${CLAUDE_PLUGIN_ROOT}/scripts/patterns.mjs" --project "${CLAUDE_PROJECT_DIR}" [--refresh <role>] --write --drafts "${CLAUDE_PLUGIN_DATA}/patterns/drafts.json" [--force]
 ```
 
 `--force` only when the user asked to replace an edited recipe. Each recipe gets a `hecpack:` line in its frontmatter (Claude Code ignores the field and strips it before loading): its hash, so a later run sees an edit and keeps the file.

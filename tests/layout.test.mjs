@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { findWorkspaces, readJson } from '../scripts/lib/detect.mjs';
-import { describeLayout, parseJsonc, readLayout } from '../scripts/lib/layout.mjs';
+import { describeLayout, parseJsonc, readLayout, summarizeLayout } from '../scripts/lib/layout.mjs';
 
 const repo = (t, files) => {
   const root = mkdtempSync(join(tmpdir(), 'layout-'));
@@ -89,4 +89,18 @@ test('React Native turns platform suffixes on; config.json overrides what detect
   const fixed = layoutOf(root);
   assert.deepEqual(fixed.platforms, ['ios', 'android', 'next']);
   assert.deepEqual(fixed.routes, ['src/screens']);
+});
+
+test('an alias every package inherits is listed once; one of a few packages names them', (t) => {
+  const own = { compilerOptions: { paths: { '~/*': ['../../shared/*'] } } };
+  const root = repo(t, {
+    'package.json': { workspaces: ['apps/*'] },
+    'tsconfig.base.json': { compilerOptions: { paths: { '@acme/ui': ['ui/index.ts'] } } },
+    'apps/a/package.json': { name: 'a' }, 'apps/a/tsconfig.json': { extends: '../../tsconfig.base.json' },
+    'apps/b/package.json': { name: 'b' }, 'apps/b/tsconfig.json': own,
+    'apps/c/package.json': { name: 'c' }, 'apps/c/tsconfig.json': own,
+  });
+  const layout = layoutOf(root);
+  assert.ok(describeLayout(layout).includes('- Aliases: `@acme/ui` → `ui/index.ts`, `~/*` → `shared/*` in `apps/b`, `apps/c`'));
+  assert.deepEqual(summarizeLayout(layout).aliases, ['@acme/ui → ui/index.ts', '~/* → shared/*']);
 });

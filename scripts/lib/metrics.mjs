@@ -103,7 +103,9 @@ const FIX_WORDS = /\b(fix|fixes|fixed|bug|hotfix|regression|исправ|фик�
 export const gitMetrics = (root, days) => {
   if (git(root, ['rev-parse', '--git-dir']) === undefined) return undefined;
   const since = `--since=${days} days ago`;
-  const log = git(root, ['log', since, '--no-merges', '--numstat', '--format=%x01%H%x02%an%x02%s']);
+  // A repository before its first commit has no log to read.
+  const born = git(root, ['rev-parse', '--verify', '--quiet', 'HEAD']) !== undefined;
+  const log = !born ? '' : git(root, ['log', since, '--no-merges', '--numstat', '--format=%x01%H%x02%an%x02%s']);
   if (log === undefined) return undefined;
   const commits = [];
   let current;
@@ -125,7 +127,7 @@ export const gitMetrics = (root, days) => {
   const total = commits.length;
   const sum = (key) => commits.reduce((acc, commit) => acc + commit[key], 0);
   const hot = Object.entries(churn).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([path, changes]) => ({ path, changes }));
-  const firstCommit = git(root, ['log', '--reverse', '--format=%cs', '--max-count=1'])?.trim();
+  const firstCommit = (born ? git(root, ['log', '--max-parents=0', '--format=%cs']) : undefined)?.trim().split('\n').at(-1);
   return {
     days,
     commits: total,
@@ -216,7 +218,8 @@ export const snapshotText = (snap) => {
     `Metrics of ${snap.root} on ${snap.takenAt.slice(0, 10)}.`,
     `Code: ${code.sourceFiles} source files, ${code.sourceLines} lines (median ${code.medianFileLines} per file, ${code.bigFiles} over ${BIG_FILE}); ${code.testFiles} test files (${code.testRatio} per source file); ${code.todos} TODO/FIXME.`,
   ];
-  if (g) {
+  if (g && !g.firstCommit) lines.push('Git: no commits yet, no history metrics.');
+  else if (g) {
     lines.push(
       `Git, last ${g.days} days: ${g.commits} commits by ${g.authors} author${g.authors === 1 ? '' : 's'} (${g.commitsPerWeek} a week), +${g.linesAdded}/-${g.linesRemoved} lines, ${g.linesPerCommit} lines and ${g.filesPerCommit} files per commit, fix share ${g.fixShare}, ${g.reverts} reverts.`,
     );

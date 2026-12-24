@@ -3,7 +3,7 @@ name: usage
 description: Open a local page with the tokens and money Claude Code spent in this project, per model and per day, the cost of a working hour and of a prompt, where the money goes (stage of the work, context size, agent), and the before/after around the day hecpack was set up. Built from the transcripts Claude Code already keeps: the first run counts the last 7 days, then a session-start hook adds new sessions in the background; the project is not touched and no model is called. Use when the user runs /hecpack:usage, asks how many tokens or how much money a project consumed, or wants to see usage by model over time, the cost per hour or per prompt, or what the tokens go to.
 argument-hint: "[--marker YYYY-MM-DD] [--history-days N|all] [--rebuild]"
 disable-model-invocation: true
-allowed-tools: Bash(node:*)
+allowed-tools: Bash(node:*), Write
 ---
 
 # hecpack usage
@@ -16,12 +16,10 @@ The page comes in the language the user writes in; for English skip this step. O
 node "${CLAUDE_PLUGIN_ROOT}/scripts/i18n.mjs" --lang <lang> --dir "${CLAUDE_PLUGIN_DATA}/i18n" --pages usage
 ```
 
-When `count` is above 0, translate every value of `missing`, short and plain, keeping each `{placeholder}` and the product, command and file names as they are (each key under `plurals` is one number category: write that grammatical form). Store them all in one call, then resend whatever comes back under `rejected`, fixed:
+When `count` is above 0, translate every value of `missing`, short and plain, keeping each `{placeholder}` and the product, command and file names as they are (each key under `plurals` is one number category: write that grammatical form). Write them all as JSON, `{"usage.title": "...", ...}`, to `${CLAUDE_PLUGIN_DATA}/i18n/draft.json` with the Write tool, then pass its path, never the JSON itself in the command (Claude Code's shell check blocks it). The script removes the draft; write whatever comes back under `rejected` to it again, fixed:
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/scripts/i18n.mjs" --lang <lang> --dir "${CLAUDE_PLUGIN_DATA}/i18n" --merge <<'JSON'
-{"usage.title": "...", ...}
-JSON
+node "${CLAUDE_PLUGIN_ROOT}/scripts/i18n.mjs" --lang <lang> --dir "${CLAUDE_PLUGIN_DATA}/i18n" --merge --file "${CLAUDE_PLUGIN_DATA}/i18n/draft.json"
 ```
 
 The translation stays in the plugin's data folder: this happens once per language, and again only for strings a hecpack update adds or changes.

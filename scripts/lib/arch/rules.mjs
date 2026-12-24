@@ -6,7 +6,8 @@
 // widget); `isolated` slices of a layer do not import each other; `roles`: inside any unit, components →
 // hooks → store → api → lib → constants → types, never back («leaves stay leaves»); `sharedUi`: the
 // shared dumb components, which import no data or feature code; `allow`: accepted exceptions with a why;
-// `limits`: construction-kit size and folder size.
+// `limits`: the numbers of DEFAULT_LIMITS; `rules`: { "<rule>": false } switches one off; `centralHelpers`: raw
+// patterns a central helper replaces (signals.mjs). An `allow` row with a `rule` and no `to` spares a file from it.
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -48,7 +49,9 @@ export const LAYER_GROUPS = [
 const TOP_ONLY = new Set(['core', 'common']);
 export const SHARED_UI = new Set(['components', 'ui', 'design-system', 'designSystem', 'kit', 'uikit', 'ui-kit']);
 
-export const DEFAULT_LIMITS = { kitLines: 150, kitImports: 12, folderModules: 15 };
+// The construction kit and a folder's size: what the block lists. The rest are the signals' own.
+export const KIT_LIMITS = { kitLines: 210, kitImports: 18, folderModules: 15 };
+export const DEFAULT_LIMITS = { ...KIT_LIMITS, kitMarkupGap: 40, hookDepth: 4, commentLines: 2, testMocks: 6, testSetup: 100, testGrowth: 2 };
 export const SEVERITY = {
   'layer-up': 'error',
   sideways: 'error',
@@ -57,13 +60,28 @@ export const SEVERITY = {
   cycle: 'error',
   'kit-size': 'warn',
   'folder-size': 'warn',
+  'locale-parity': 'error',
+  'doc-paths': 'error',
+  'platform-pairs': 'error',
+  'token-literals': 'warn',
+  'entry-only-index': 'warn',
+  'deep-import': 'warn',
+  'kit-markup-late': 'warn',
+  'one-caller': 'warn',
+  'hook-depth': 'warn',
+  'stray-exports': 'warn',
+  'central-helpers': 'warn',
+  comments: 'warn',
+  'test-shape': 'warn',
+  'test-growth': 'warn',
 };
 
 const escape = (text) => text.replace(/[.+^${}()|[\]\\]/g, '\\$&');
 
-// A glob as a whole-path matcher: ** any depth, * one segment; a folder also matches what is inside it.
+// A glob as a whole-path matcher: ** any depth, * one segment, {a,b} either; a folder also matches what is inside it.
 export const globRegExp = (glob) => {
   const body = escape(glob.replace(/\/\*\*$/, ''))
+    .replace(/\\\{([^{}]*)\\\}/g, (_, list) => `(?:${list.replaceAll(',', '|')})`)
     .replace(/\*\*\//g, '\u0000')
     .replace(/\*\*/g, '\u0001')
     .replace(/\*/g, '[^/]*')
@@ -87,7 +105,10 @@ export const compileRules = (rules) => {
     index,
     matchers: (layer.paths ?? []).map(layerRegExp),
   }));
-  const allow = (rules.allow ?? []).map((item) => ({ ...item, from: globRegExp(item.from), to: globRegExp(item.to) }));
+  const rows = (rules.allow ?? []).map((item) => ({ ...item, from: globRegExp(item.from), to: item.to && globRegExp(item.to) }));
+  const allow = rows.filter((item) => item.to);
+  const spared = rows.filter((item) => item.rule && !item.to);
+  const on = (rule) => rules.rules?.[rule] !== false;
   // The layer whose pattern matches the longest part of the path: apps/web/src/pages/* wins over apps/web.
   const layerOf = (path) => {
     let best = null;
@@ -108,6 +129,8 @@ export const compileRules = (rules) => {
     roles: rules.roles !== false,
     sharedUi: rules.sharedUi ?? [],
     allowed: (from, to) => allow.some((item) => item.from.test(from) && item.to.test(to)),
+    on,
+    counts: ({ rule, file }) => on(rule) && !spared.some((item) => item.rule === rule && item.from.test(file)),
     limits: { ...DEFAULT_LIMITS, ...rules.limits },
   };
 };
@@ -174,7 +197,20 @@ export const inferRules = (layout, tree, graph) => {
     if (SHARED_UI.has(name) && !sharedUi.some((dir) => within(unit, dir))) sharedUi.push(unit);
     if (name === 'shared' && tree.dirs.has(`${unit}/ui`)) sharedUi.push(`${unit}/ui`);
   }
-  return { layers, roles: true, sharedUi: sharedUi.sort(), allow: [], limits: { ...DEFAULT_LIMITS } };
+  return { layers, roles: true, sharedUi: sharedUi.sort(), allow: [], limits: { ...KIT_LIMITS } };
+};
+
+// Kit limits near the 95th percentile of the project's own components, so the check names its outliers. Never
+// below the defaults: a tighter limit makes people cut one-caller hooks out of files that read fine.
+export const proposeLimits = (graph) => {
+  const components = [...graph.nodes.values()].filter((node) => node.ui);
+  if (components.length < 20) return { ...KIT_LIMITS };
+  const p95 = (size) => components.map(size).sort((a, b) => a - b)[Math.ceil(components.length * 0.95) - 1];
+  return {
+    ...KIT_LIMITS,
+    kitLines: Math.max(KIT_LIMITS.kitLines, Math.ceil(p95((node) => node.lines) / 10) * 10),
+    kitImports: Math.max(KIT_LIMITS.kitImports, p95((node) => node.imports.length + node.external.size)),
+  };
 };
 
 // Strongly connected groups of files over runtime imports (type-only imports do not run), two or more
@@ -298,5 +334,5 @@ export const check = (graph, rawRules, { paths } = {}) => {
     if (only && ![...only].some((path) => path.startsWith(`${dir}/`) && !path.slice(dir.length + 1).includes('/'))) continue;
     found.push({ rule: 'folder-size', file: dir, note: `${count} modules in one folder` });
   }
-  return found;
+  return found.filter(rules.counts);
 };

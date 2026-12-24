@@ -12,7 +12,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { contextTree, treeText } from './lib/context-tree.mjs';
-import { PLUGIN_ROOT, pluginVersion } from './lib/setup.mjs';
+import { drift, driftText, PLUGIN_ROOT, pluginVersion } from './lib/setup.mjs';
 import { inject, normLang, stringsFor } from './lib/i18n.mjs';
 import { storeDir } from './usage.mjs';
 
@@ -73,7 +73,7 @@ export const run = (args) => {
     writeAtomic(historyFile, JSON.stringify(history.slice(-HISTORY)));
   }
 
-  const report = { ...tree, generatedAt: at, version: pluginVersion(), previous };
+  const report = { ...tree, generatedAt: at, version: pluginVersion(), previous, drift: drift(root) };
   writeAtomic(join(dir, 'report.json'), `${JSON.stringify(report, null, 2)}\n`);
   const html = join(dir, 'index.html');
   const strings = stringsFor({ dir: args.i18n ?? join(dirname(resolve(args.out)), 'i18n'), lang: args.lang ?? 'en', page: 'context' });
@@ -84,7 +84,7 @@ export const run = (args) => {
 
 export const summary = (result) => {
   const lang = result.untranslated ? `Page language: ${result.lang}, ${result.untranslated} strings still in English (scripts/i18n.mjs fills them).` : '';
-  return [treeText(result.report), lang, `Page: ${result.html}`].filter(Boolean).join('\n');
+  return [treeText(result.report), driftText(result.report.drift), lang, `Page: ${result.html}`].filter(Boolean).join('\n');
 };
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

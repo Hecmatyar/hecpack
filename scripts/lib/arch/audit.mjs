@@ -1,9 +1,9 @@
 // The architecture audit as a short summary the model reads instead of the code: rule breaks by kind,
 // import loops, two-way dependencies between units and packages, hubs, files that pull in everything,
-// oversized files and folders, files nothing imports, two tools doing one job, and the 10–15 files worth
-// reading. Every list is cut to its top entries with the full count beside it.
+// oversized files and folders, files nothing imports, two tools doing one job, the signals (signals.mjs) and
+// the 10–15 files worth reading. Every list is cut to its top entries with the full count beside it.
 
-import { within } from '../layout.mjs';
+import { INDEX, reachedByImport } from './graph.mjs';
 import { check, compileRules, cyclesOf, loopOf, SEVERITY } from './rules.mjs';
 
 // Libraries that do one job: two of them in use is a choice the project never finished.
@@ -17,7 +17,6 @@ const SAME_JOB = {
   utilities: ['lodash', 'lodash-es', 'ramda', 'underscore'],
 };
 
-const INDEX = /(?:^|\/)index\.[cm]?[jt]sx?$/;
 // Folders of data rather than code: big by nature.
 const DATA_DIR = /(?:^|\/)(?:locales?|i18n|translations|fixtures|mocks?|seeds?|seed-[\w-]+|generated|__generated__)\//;
 
@@ -25,14 +24,16 @@ const top = (items, limit) => ({ count: items.length, top: items.slice(0, limit)
 
 const where = (item) => (item.line ? `${item.file}:${item.line}` : item.file);
 
-// rules: accepted (architecture.md) or inferred; source says which. → the summary object.
-export const audit = ({ graph, layout, rules, source, limit = 10 }) => {
+// rules: accepted (architecture.md) or inferred; source says which. signals: what signals.mjs and project.mjs
+// found, an error among them counted with the breaks. → the
+// summary object.
+export const audit = ({ graph, layout, rules, source, signals = [], limit = 10 }) => {
   const compiled = compileRules(rules);
   const nodes = [...graph.nodes.values()];
   const edges = nodes.reduce((sum, node) => sum + node.imports.length, 0);
 
   const violations = {};
-  for (const item of check(graph, rules)) {
+  for (const item of [...check(graph, rules), ...signals.filter((one) => SEVERITY[one.rule] === 'error')]) {
     if (item.rule === 'cycle') continue;
     (violations[item.rule] ??= []).push(item.target ? `${where(item)} → ${item.target} (${item.note})` : `${where(item)} (${item.note})`);
   }
@@ -81,22 +82,17 @@ export const audit = ({ graph, layout, rules, source, limit = 10 }) => {
     .sort((a, b) => b.lines - a.lines)
     .map((node) => `${node.path} (${node.lines} lines)`);
 
-  // Nothing imports it, and it sits inside a src folder (scripts and tools outside src are entry points),
-  // below its top: no entry, route, index, config or platform file (the bundler picks those).
   const unused = nodes
-    .filter(
-      (node) =>
-        !node.dependents.size &&
-        node.inner &&
-        /(?:^|\/)src\//.test(node.path) &&
-        !INDEX.test(node.path) &&
-        !/\.config\.[cm]?[jt]s$/.test(node.path) &&
-        !layout.platforms.some((platform) => new RegExp(`\\.${platform}\\.[cm]?[jt]sx?$`).test(node.path)) &&
-        !layout.entries.has(node.path) &&
-        !layout.routes.some((dir) => within(node.path, dir)),
-    )
+    .filter((node) => !node.dependents.size && reachedByImport(node, layout))
     .map((node) => node.path)
     .sort();
+
+  // A file with no user at all is already under unused.
+  const bySignal = {};
+  for (const item of signals) {
+    if (item.whole || SEVERITY[item.rule] === 'error') continue;
+    (bySignal[item.rule] ??= []).push(`${where(item)}${item.target ? ` → ${item.target}` : ''} (${item.note})`);
+  }
 
   const external = new Map();
   for (const node of nodes) for (const name of node.external) external.set(name, (external.get(name) ?? 0) + 1);
@@ -127,6 +123,7 @@ export const audit = ({ graph, layout, rules, source, limit = 10 }) => {
         .sort((a, b) => (SEVERITY[a[0]] === SEVERITY[b[0]] ? b[1].length - a[1].length : SEVERITY[a[0]] === 'error' ? -1 : 1))
         .map(([rule, lines]) => [rule, top(lines, limit)]),
     ),
+    signals: Object.fromEntries(Object.entries(bySignal).map(([rule, lines]) => [rule, top(lines, 5)])),
     cycles: top(cycles.map((group) => `${group.length} files: ${loopOf(graph, group).slice(0, 8).join(' → ')}`), 5),
     twoWayPackages: top(pairs('project'), limit),
     twoWayUnits: top(pairs('unit'), limit),

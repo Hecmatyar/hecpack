@@ -76,6 +76,15 @@ test('old handoff notes are counted, not listed', () => {
   assert.ok(coord({ project: root, claudeBin: join(scratch(), 'missing'), all: true }).pieces.some((piece) => piece.piece === 'old-task'));
 });
 
+test('archived notes and review bundles are not pieces', () => {
+  const root = project();
+  mkdirSync(join(root, 'tmp/handoff/archive'));
+  writeFileSync(join(root, 'tmp/handoff/archive/done.md'), '# Done\n');
+  writeFileSync(join(root, 'tmp/handoff/slice-cart-bundle.md'), '# cart\n');
+  const state = coord({ project: root, claudeBin: join(scratch(), 'missing'), all: true });
+  assert.deepEqual(state.pieces.map((piece) => piece.piece).sort(), ['settings', 'sync']);
+});
+
 test('without claude agents only the files are shown', () => {
   const root = project();
   const state = coord({ project: root, claudeBin: join(scratch(), 'missing') });

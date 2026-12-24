@@ -18,7 +18,7 @@ The stack and the folder index are in your context (`.claude/hecpack/stack.md`, 
 
 ## Checklist, every board
 
-The project's own checklist when it has one; otherwise: touch targets at least 44 pt and labelled; text contrast 4.5:1 (3:1 for large text); type scale and spacing from tokens only, no phantom gaps added to tune a look; every state the spec lists (empty, loading, error, disabled, long text, a long locale when the project localizes); keyboard and screen-reader reachability on web; safe areas and the system's own controls on mobile; one primary action per screen. Fix what fails before reporting; a fix that needs a design decision is reported, not made.
+The project's own checklist when it has one; otherwise: targets at least the platform's own minimum (44 pt on iOS, 48 dp on Android, 24 px on the web per WCAG) and labelled; text contrast 4.5:1 (3:1 for large text); type scale and spacing from tokens only, no phantom gaps added to tune a look; every state the spec lists (empty, loading, error, disabled, long text, a long locale when the project localizes); keyboard and screen-reader reachability on web; the platform's insets and its system controls respected; one primary action per screen. Fix what fails before reporting; a fix that needs a design decision is reported, not made.
 
 ## Report
 

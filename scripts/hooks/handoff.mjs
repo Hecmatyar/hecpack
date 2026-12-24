@@ -1,23 +1,34 @@
 #!/usr/bin/env node
-// SessionStart (compact, clear): lists the handoff notes of the last two days, so the session continues from
-// its own note rather than from the summary or the old chat. It also counts the session's compactions (auto
+// SessionStart. Every start: sweeps tmp/handoff/ in the background (scripts/handoff.mjs sweep), detached and
+// printing nothing. After compact and clear: lists the handoff notes of the last two days, so the session
+// continues from its own note rather than from the summary or the old chat. It also counts the session's compactions (auto
 // and manual alike: each summary loses as much); from the first one on it asks to bring the task's note up to
 // date and, unless a fresh session was proposed already, to propose one at the next natural break
 // (coordination.md § Chain of chats). A clear starts the count again. A pane (role.mjs) keeps no notes: after a
 // compaction, which can come in the middle of its turn, it is told to read its role's rules again. Nothing to say, or a project not set up
 // by hecpack: silent.
+// A start or a resume, at most once a day per project (a stamp in the data folder): one line, to the user and the
+// session, when the generated files are behind the project or the plugin (drift in lib/setup.mjs).
 
+import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { paneAgent } from './role.mjs';
+import { HANDOFF, handoffNotes } from '../lib/handoff.mjs';
+
+const SWEEP = fileURLToPath(new URL('../handoff.mjs', import.meta.url));
 
 const WINDOW_MS = 2 * 24 * 60 * 60 * 1000;
 // Counters of sessions untouched for a week are removed when any session compacts or clears.
 const STALE_MS = 7 * 24 * 60 * 60 * 1000;
 
-export const stateDir = () => join(process.env.CLAUDE_PLUGIN_DATA ?? join(tmpdir(), 'hecpack-data'), 'sessions');
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+const dataDir = (name) => join(process.env.CLAUDE_PLUGIN_DATA ?? join(tmpdir(), 'hecpack-data'), name);
+export const stateDir = () => dataDir('sessions');
 
 // The session's compaction count after this event: +1 on a compaction, 0 after a clear.
 export const countCompactions = (session, source) => {
@@ -39,14 +50,11 @@ export const countCompactions = (session, source) => {
 };
 
 export const recentNotes = (root, now = Date.now()) => {
-  const dir = join(root, 'tmp/handoff');
-  if (!existsSync(dir)) return [];
-  return readdirSync(dir)
-    .filter((name) => name.endsWith('.md'))
-    .map((name) => ({ name, time: statSync(join(dir, name)).mtimeMs }))
+  return handoffNotes(root)
+    .map((name) => ({ name, time: statSync(join(root, HANDOFF, name)).mtimeMs }))
     .filter((note) => note.time >= now - WINDOW_MS)
     .sort((a, b) => b.time - a.time)
-    .map((note) => `tmp/handoff/${note.name}`);
+    .map((note) => `${HANDOFF}/${note.name}`);
 };
 
 export const paneText = (agent, pluginRoot = resolve(process.env.CLAUDE_PLUGIN_ROOT ?? fileURLToPath(new URL('../..', import.meta.url)))) =>
@@ -70,26 +78,49 @@ export const handoffText = ({ source, notes, compactions }) => {
   return lines.join('\n');
 };
 
-const main = () => {
-  const input = JSON.parse(readFileSync(0, 'utf8'));
-  const root = resolve(process.env.CLAUDE_PROJECT_DIR ?? input.cwd ?? '.');
-  if (!existsSync(join(root, '.claude/hecpack/config.json'))) return;
-  const source = input.source === 'clear' ? 'clear' : 'compact';
-  const pane = paneAgent();
-  if (pane) {
-    if (source === 'compact') process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: paneText(pane) } }));
-    return;
-  }
-  const compactions = countCompactions(String(input.session_id ?? ''), source);
+const startSweep = (root) => {
+  if (!existsSync(join(root, HANDOFF))) return;
+  spawn(process.execPath, ['--no-warnings', SWEEP, 'sweep', '--project', root], { detached: true, stdio: 'ignore' }).unref();
+};
+
+const report = (root, { source, session_id: session }) => {
+  const compactions = countCompactions(String(session ?? ''), source);
   const text = handoffText({ source, notes: recentNotes(root), compactions });
   if (!text) return;
   process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: text } }));
 };
 
+const reportDrift = async (root) => {
+  const dir = dataDir('drift');
+  const stamp = join(dir, createHash('sha1').update(root).digest('hex').slice(0, 12));
+  if (Date.now() - (statSync(stamp, { throwIfNoEntry: false })?.mtimeMs ?? 0) < DAY_MS) return;
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(stamp, '');
+  // Loaded only when due: it reads the project's whole stack.
+  const { drift, driftLine } = await import('../lib/setup.mjs');
+  const line = driftLine(drift(root));
+  if (line) process.stdout.write(JSON.stringify({ systemMessage: line, hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: line } }));
+};
+
+const main = async () => {
+  const input = JSON.parse(readFileSync(0, 'utf8'));
+  const root = resolve(process.env.CLAUDE_PROJECT_DIR ?? input.cwd ?? '.');
+  if (!existsSync(join(root, '.claude/hecpack/config.json'))) return;
+  const pane = paneAgent();
+  if (pane) {
+    if (input.source === 'compact') process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: paneText(pane) } }));
+    return;
+  }
+  if (input.source === 'clear' || input.source === 'compact') report(root, input);
+  // Last, so the sweep moves no note while the list is read.
+  startSweep(root);
+  if (input.source === 'startup' || input.source === 'resume') await reportDrift(root);
+};
+
 // A hook failure never blocks the session: report to stderr and exit 0.
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    main();
+    await main();
   } catch (error) {
     console.error(`hecpack handoff hook: ${error.message}`);
   }

@@ -12,7 +12,7 @@ import { join, posix, relative, resolve } from 'node:path';
 import { findDocs } from './docs.mjs';
 import { BACKLOG_DIR } from './plan.mjs';
 import { projectSlug } from './usage.mjs';
-import { HOOK_PARTS } from '../hooks/context.mjs';
+import { HOOK_PARTS, OPTIONAL } from '../hooks/context.mjs';
 
 export const tok = (text) => Math.round(text.length / 4);
 
@@ -308,6 +308,7 @@ export const contextTree = ({ root, claudeHome, pluginRoot }) => {
       if (seen.has(spec)) continue;
       seen.add(spec);
       const { text, missing } = specText(files, spec);
+      if (missing && OPTIONAL.has(spec)) continue;
       out.push(item(spec, tok(text), 'hook', missing ? { missing: true } : {}));
     }
     return out;

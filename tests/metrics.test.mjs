@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { codeMetrics, compare, gitMetrics } from '../scripts/lib/metrics.mjs';
+import { codeMetrics, compare, gitMetrics, snapshot, snapshotText } from '../scripts/lib/metrics.mjs';
 import { metrics, parseArgs } from '../scripts/metrics.mjs';
 import { FIXTURES, scratch } from './helpers.mjs';
 
@@ -46,6 +46,15 @@ test('git metrics read the window and ignore lock files', () => {
   assert.equal(g.fixShare, 0.5);
   assert.ok(g.hotFiles.every((item) => item.path !== 'package-lock.json'));
   assert.equal(gitMetrics(scratch(), 30), undefined);
+});
+
+test('a repository without commits has zero history, and the text says so', () => {
+  const project = scratch();
+  execFileSync('git', ['-C', project, 'init', '-q']);
+  writeFileSync(join(project, 'a.ts'), 'export {};\n');
+  const snap = snapshot({ root: project });
+  assert.deepEqual([snap.code.sourceFiles, snap.git.commits, snap.git.firstCommit], [1, 0, undefined]);
+  assert.match(snapshotText(snap), /^Git: no commits yet/m);
 });
 
 test('snapshots are stored outside the project and compared with the previous one', () => {
