@@ -19,12 +19,16 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { paneAgent } from './role.mjs';
 
 const CONFIG = '.claude/hecpack/config.json';
 
 export const READ_ONLY = new Set(['hecpack:reviewer', 'hecpack:slice-reviewer', 'hecpack:thinker', 'hecpack:checker', 'hecpack:e2e-runner']);
 // What a read-only agent may still write in the project: the thinker's probe scripts.
 export const OWN = { 'hecpack:thinker': ['tmp/thinker/'] };
+
+// The reviewing role a call belongs to: the subagent's own, or that of the pane it runs in (role.mjs).
+const readOnlyAgent = (type) => [type, paneAgent()].find((agent) => READ_ONLY.has(agent));
 
 // ── Reading a Bash line ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -367,7 +371,7 @@ const main = () => {
   const tool = input.tool_name;
   const args = input.tool_input ?? {};
   const cwd = typeof input.cwd === 'string' ? input.cwd : root;
-  const readOnly = on('readOnlyAgents') && readOnlyReason(root, input.agent_type, tool, args, cwd);
+  const readOnly = on('readOnlyAgents') && readOnlyReason(root, readOnlyAgent(input.agent_type), tool, args, cwd);
   if (readOnly) return decide('deny', readOnly);
   const ask = tool === 'Bash' ? on('userRuns') && runReason(String(args.command ?? ''), cwd) : on('manifests') && manifestReason(root, tool, args);
   if (ask) decide('ask', ask);

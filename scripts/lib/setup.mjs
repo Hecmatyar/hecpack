@@ -8,6 +8,7 @@ import { detect } from './detect.mjs';
 import { summarizeLayout } from './layout.mjs';
 import { agentsFor, recommendLevel, warnings } from './plan.mjs';
 import { audit } from './audit.mjs';
+import { findBinary, findEngine } from './delegate/engine.mjs';
 import { findSources, readEnabled } from './sources.mjs';
 
 export const PLUGIN_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
@@ -41,6 +42,11 @@ export const checkTechs = (detection, techIds) => {
   if (unknown.length) throw new Error(`not found in this project: ${unknown.join(', ')}`);
 };
 
+const panesHere = () => {
+  const { engine, install } = findEngine();
+  return { engine, claude: findBinary('claude') !== null, ...(install ? { install } : {}) };
+};
+
 // The compact JSON the skills read before they ask the user anything.
 export const scanSummary = (analysis) => {
   const { detection, bySource, recommended, warnings: warn, audit: installed } = analysis;
@@ -60,6 +66,8 @@ export const scanSummary = (analysis) => {
     docs: detection.docs,
     layout: summarizeLayout(detection.layout),
     audit: installed,
+    // What Code Mode panes could run in on this machine; `install` is there when herdr is not.
+    panes: panesHere(),
     warnings: warn,
   };
 };

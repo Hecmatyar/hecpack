@@ -3,13 +3,15 @@
 // its own note rather than from the summary or the old chat. It also counts the session's compactions (auto
 // and manual alike: each summary loses as much); from the first one on it asks to bring the task's note up to
 // date and, unless a fresh session was proposed already, to propose one at the next natural break
-// (coordination.md § Chain of chats). A clear starts the count again. Nothing to say, or a project not set up
+// (coordination.md § Chain of chats). A clear starts the count again. A pane (role.mjs) keeps no notes: after a
+// compaction, which can come in the middle of its turn, it is told to read its role's rules again. Nothing to say, or a project not set up
 // by hecpack: silent.
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { paneAgent } from './role.mjs';
 
 const WINDOW_MS = 2 * 24 * 60 * 60 * 1000;
 // Counters of sessions untouched for a week are removed when any session compacts or clears.
@@ -47,6 +49,9 @@ export const recentNotes = (root, now = Date.now()) => {
     .map((note) => `tmp/handoff/${note.name}`);
 };
 
+export const paneText = (agent, pluginRoot = resolve(process.env.CLAUDE_PLUGIN_ROOT ?? fileURLToPath(new URL('../..', import.meta.url)))) =>
+  `The context was just compacted. You are a pane that plays ${agent}: before anything else read ${join(pluginRoot, 'agents', `${agent.slice('hecpack:'.length)}.md`)}, ${join(pluginRoot, 'core/worker.md')} and the files agents["${agent}"] lists in .claude/hecpack/context-map.json (\`hecpack:\` is ${pluginRoot}/). Then finish the file you are in and report what is done and what is left (a builder: PARTIAL); a fresh pane takes the rest.`;
+
 export const handoffText = ({ source, notes, compactions }) => {
   const list = notes.join('\n');
   if (source === 'clear') {
@@ -70,6 +75,11 @@ const main = () => {
   const root = resolve(process.env.CLAUDE_PROJECT_DIR ?? input.cwd ?? '.');
   if (!existsSync(join(root, '.claude/hecpack/config.json'))) return;
   const source = input.source === 'clear' ? 'clear' : 'compact';
+  const pane = paneAgent();
+  if (pane) {
+    if (source === 'compact') process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: paneText(pane) } }));
+    return;
+  }
   const compactions = countCompactions(String(input.session_id ?? ''), source);
   const text = handoffText({ source, notes: recentNotes(root), compactions });
   if (!text) return;

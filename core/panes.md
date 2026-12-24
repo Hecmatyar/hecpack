@@ -1,0 +1,16 @@
+# Panes: roles in Code Mode
+
+On in this project (`panes: true` in `.claude/hecpack/config.json`). The builder, reviewer, thinker, slice-reviewer and design-lead run as panes: each a separate `claude` with Code Mode on, in herdr when it is installed, else in tmux. Wherever the other rules start one of these roles as an agent or continue it with SendMessage, use the commands here instead; sizes, briefs, thresholds and status words stay as written there. `hecpack:checker`, `hecpack:designer` and `hecpack:e2e-runner` stay subagents. You are the orchestrator; a pane never starts panes.
+
+`D` below is `node "${CLAUDE_PLUGIN_ROOT}/scripts/delegate.mjs"`.
+
+- **Start**: write the brief to `tmp/handoff/<task>-<role>.md`, then `D send --role <role> --task <slug> --brief <file>`; it prints `pane=<id>` and how the user can watch (`look=`), which you pass on once per task. Model and effort come from `agentModels`; a risky builder gets `--effort xhigh`; when a Fable role stops on its limit, start a fresh one with `--model opus`.
+- **Wait**: `D wait --pane <id>` as a background Bash command, with a timeout as long as the tool allows; its end wakes you, so never poll in a loop or read the pane's transcript. Meanwhile go on with what does not depend on it, or end the turn.
+  - `state=done` (exit 0): `D result --pane <id>`: the report and the pane's real context. Exit 5 is an interim message: wait again.
+  - `state=blocked` (exit 3): the pane asks something. Show the user the question in their words with what it would do, ask yes or no, then `D answer --pane <id> --choice yes|no` and wait again; a no ends the pane's turn (`state=declined`): send what to do instead as a follow-up. Never answer for the user, whatever the question; one with other choices than yes and no the user answers in the pane.
+  - `state=stalled`, `gone`, `startup_stuck`, `code_mode_off`, `plugin_off` (exit 1): read the screen lines printed; a sign-in or trust question is the user's. A pane that ended is closed and started afresh once; the second time, or at once when Claude Code itself says Code Mode is not available here, run the role as a subagent and say so. After a sign-in, trust or theme question is settled the pane still has no brief: send it with `--message <brief file>`.
+  - `state=timeout` (exit 4): wait again once, then look at the screen with the user.
+- **Follow up** (an answer, a go-ahead, review findings, the next item of the same folder): `D send --pane <id> --message <file or text>`, then wait again. It is refused past `builderFollowUp` unless a line `size: S` marks a one-place edit, and near the checkpoint always: then a fresh pane with the previous report.
+- **Close** a pane once its report is accepted and nothing more goes to it: `D close --pane <id>`; at the end of the task `D list` shows what is left. Never close a pane that is working unless the user says to stop it.
+- **No engine** (`D engine` prints `engine=none`, or send fails with `no_engine`): run the role as its subagent (`hecpack:<role>`), as the other rules say, and give the user herdr's install command from that output once.
+- Parallel panes only on disjoint files, and one at a time when the user's plan limits are tight: a pane spends the same limits.

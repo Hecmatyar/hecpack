@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// PostToolBatch, in a hecpack subagent only: tells the agent its real context at its checkpoints, which it
+// PostToolBatch, in a hecpack subagent or pane (role.mjs) only: tells the agent its real context at its checkpoints, which it
 // cannot see itself (workflow.md § Builder and review; the agent files' checkpoints). The builder hears at
 // `builderSplit` (its SPLIT check before the first edit) and at `agentCheckpoint` (finish the file, validate,
 // PARTIAL); the read-only agents (reviewer, slice-reviewer, thinker) hear at `agentCheckpoint` (report what
 // they have, with what they did not reach). `thresholds` in .claude/hecpack/config.json, 180k and 300k by
 // default. Each line once per agent run; the context is the last model call of the agent's own transcript
-// (<session>/subagents/agent-<id>.jsonl beside the session's). The main session, other agents and a project
+// (<session>/subagents/agent-<id>.jsonl beside the session's; a pane's is its session's). The main session, other agents and a project
 // without the config: silent.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -13,6 +13,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { lastContext } from './context-size.mjs';
 import { stateDir } from './handoff.mjs';
+import { paneAgent } from './role.mjs';
 
 const SPLIT = 180000;
 const CHECKPOINT = 300000;
@@ -55,15 +56,17 @@ export const agentTranscript = (input) => {
 
 const main = () => {
   const input = JSON.parse(readFileSync(0, 'utf8'));
-  const agent = input.agent_type;
-  if (!input.agent_id || (agent !== 'hecpack:builder' && !READ_ONLY_RULE[agent])) return;
+  // A pane is its role itself; a helper subagent of a pane is not.
+  const pane = input.agent_id ? undefined : paneAgent();
+  const agent = pane ?? input.agent_type;
+  if ((!input.agent_id && !pane) || (agent !== 'hecpack:builder' && !READ_ONLY_RULE[agent])) return;
   const root = resolve(process.env.CLAUDE_PROJECT_DIR ?? input.cwd ?? '.');
   const file = join(root, '.claude/hecpack/config.json');
   if (!existsSync(file)) return;
-  const context = lastContext(agentTranscript(input), { sidechain: true });
+  const context = pane ? lastContext(input.transcript_path) : lastContext(agentTranscript(input), { sidechain: true });
   if (context === undefined) return;
   const config = JSON.parse(readFileSync(file, 'utf8'));
-  const stateFile = join(stateDir(), `agent-${String(input.agent_id).replace(/[^\w-]/g, '')}.context.json`);
+  const stateFile = join(stateDir(), `agent-${String(input.agent_id ?? input.session_id).replace(/[^\w-]/g, '')}.context.json`);
   const state = existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, 'utf8')) : { reminded: [] };
   const next = agentReminder({ agent, context, thresholds: config.thresholds, reminded: state.reminded });
   if (!next.text) return;

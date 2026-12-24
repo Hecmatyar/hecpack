@@ -5,6 +5,8 @@
 // One hook output is capped at 10,000 chars, so the files are packed into parts and the hook is registered
 // once per part (`--part N`, HOOK_PARTS times in hooks/hooks.json); each part computes the layout itself, so
 // the parallel processes never race. A part with nothing to carry prints nothing.
+// In a pane (role.mjs) the first prompt gets the role instead: its agent file, core/worker.md and the rule set
+// of that agent; tags and keywords in a brief change nothing there.
 // A project without the context map is not set up by hecpack: the hook stays silent.
 
 import {
@@ -20,6 +22,7 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { paneAgent } from './role.mjs';
 
 export const PLUGIN_ROOT = resolve(
   process.env.CLAUDE_PLUGIN_ROOT ??
@@ -103,6 +106,13 @@ export const renderPart = ({ parts, part, count, label }) => {
   return head + text + rest;
 };
 
+// What a pane playing `agent` gets, once per session and again after a compaction.
+export const paneSpecs = (agent, manifest) => [
+  `${PLUGIN_PREFIX}agents/${agent.slice(PLUGIN_PREFIX.length)}.md`,
+  `${PLUGIN_PREFIX}core/worker.md`,
+  ...(manifest.agents?.[agent] ?? []),
+];
+
 export const specsOf = (types, table) =>
   types.flatMap((type) => table[type] ?? []);
 
@@ -124,6 +134,8 @@ const readSpec = (root, spec) => {
     '${CLAUDE_PLUGIN_ROOT}',
     PLUGIN_ROOT,
   );
+  // An agent file goes to a pane as text: its frontmatter is for Claude Code.
+  if (path.startsWith(`${PLUGIN_PREFIX}agents/`)) text = text.replace(/^---\n[\s\S]*?\n---\n/, '');
   if (heading) {
     const start = text.indexOf(`\n## ${heading}\n`);
     if (start === -1) throw new Error(`${spec}: no "## ${heading}" section`);
@@ -212,17 +224,19 @@ const main = () => {
     count = HOOK_PARTS;
   } else if (event === 'UserPromptSubmit') {
     const done = readDone(root, session, part);
-    const types = promptTypes(String(input.prompt ?? ''), manifest).filter(
+    const agent = paneAgent();
+    const table = agent ? { [agent]: paneSpecs(agent, manifest) } : manifest.types;
+    const types = (agent ? [agent] : promptTypes(String(input.prompt ?? ''), manifest)).filter(
       (type) => !done.includes(type),
     );
     if (!types.length) return;
     parts = planParts({
       manifest,
-      specs: specsOf(types, manifest.types),
-      skip: specsOf(done, manifest.types),
+      specs: specsOf(types, table),
+      skip: specsOf(done, table),
       root,
     });
-    label = `${types.join(' + ')} work`;
+    label = agent ? `this pane, which plays ${agent}` : `${types.join(' + ')} work`;
     count = HOOK_PARTS;
     mkdirSync(stateDir(root), { recursive: true });
     writeFileSync(

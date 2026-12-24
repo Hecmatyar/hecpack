@@ -11,6 +11,7 @@ import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, re
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stateDir } from './handoff.mjs';
+import { paneAgent } from './role.mjs';
 
 const DEFAULT_THRESHOLD = 230000;
 const REARM = 150000;
@@ -73,8 +74,8 @@ const mainUsage = (line, sidechain = false) => {
 
 const main = () => {
   const input = JSON.parse(readFileSync(0, 'utf8'));
-  // A subagent's turn: its context is not the session's.
-  if (input.agent_id) return;
+  // A subagent's turn: its context is not the session's. A pane has its own checkpoints (agent-context.mjs).
+  if (input.agent_id || paneAgent()) return;
   const root = resolve(process.env.CLAUDE_PROJECT_DIR ?? input.cwd ?? '.');
   const file = join(root, '.claude/hecpack/config.json');
   if (!existsSync(file)) return;

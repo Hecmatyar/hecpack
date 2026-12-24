@@ -140,3 +140,21 @@ test('--code-mode adds only the Code Mode env key to the local settings, keeping
   assert.equal(init({ ...args, codeMode: true }).files.find((file) => file.path === '.claude/settings.local.json').result, 'same');
   assert.equal(parseArgs(['--code-mode']).codeMode, true);
 });
+
+test('--panes loads the pane rules for the orchestrating sessions, above lite only', () => {
+  const read = (project, name) => JSON.parse(readFileSync(join(project, '.claude/hecpack', name), 'utf8'));
+  const args = { claudeHome: claudeHome(), rules: [], modules: [], write: true, date: '2026-11-03' };
+  const off = copy('ts-vite');
+  init({ ...args, project: off, level: 'standard' });
+  assert.equal(read(off, 'config.json').panes, false);
+  assert.ok(!JSON.stringify(read(off, 'context-map.json')).includes('core/panes.md'));
+  const on = copy('ts-vite');
+  init({ ...args, project: on, level: 'deep', panes: parseArgs(['--panes']).panes });
+  assert.equal(read(on, 'config.json').panes, true);
+  const { types, agents } = read(on, 'context-map.json');
+  for (const type of ['code', 'small', 'coord']) assert.ok(types[type].includes('hecpack:core/panes.md'), type);
+  assert.ok(!JSON.stringify([types.q, types.docs, agents]).includes('panes.md'));
+  const lite = copy('ts-vite');
+  init({ ...args, project: lite, level: 'lite', panes: true });
+  assert.equal(read(lite, 'config.json').panes, false);
+});

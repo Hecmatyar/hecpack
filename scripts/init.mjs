@@ -3,10 +3,12 @@
 // action and diff), so the skill can show it and ask; with --write it writes the files.
 //
 //   node init.mjs --project <dir> --level lite|standard|deep [--techs id,id] [--rules path,path]
-//                 [--modules id,id] [--without designer,e2e-runner] [--fable] [--code-mode] [--lang <code>] [--write] [--force] [--json]
+//                 [--modules id,id] [--without designer,e2e-runner] [--fable] [--code-mode] [--panes]
+//                 [--lang <code>] [--write] [--force] [--json]
 //
 // --fable: the account has Fable, so the thinker, slice-reviewer and design lead run on it.
 // --code-mode: the user said yes to Code Mode: its env key goes into .claude/settings.local.json.
+// --panes: standard and deep: the coding and reviewing roles run as Code Mode panes in herdr or tmux.
 //
 // Writing rules: a new file is created; CLAUDE.md gets its hecpack section added or replaced and nothing
 // else in it changes; a generated file (.claude/hecpack/*) that exists with other content is kept unless
@@ -24,10 +26,10 @@ import { analyze, checkTechs } from './lib/setup.mjs';
 const list = (value) => String(value).split(',').map((item) => item.trim()).filter(Boolean);
 
 export const parseArgs = (argv) => {
-  const args = { level: undefined, lang: 'en', write: false, force: false, json: false, fable: false, codeMode: false, techs: undefined, rules: [], modules: [], without: [] };
+  const args = { level: undefined, lang: 'en', write: false, force: false, json: false, fable: false, codeMode: false, panes: false, techs: undefined, rules: [], modules: [], without: [] };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
-    if (['--write', '--force', '--json', '--fable'].includes(arg)) args[arg.slice(2)] = true;
+    if (['--write', '--force', '--json', '--fable', '--panes'].includes(arg)) args[arg.slice(2)] = true;
     else if (arg === '--code-mode') args.codeMode = true;
     else if (arg.startsWith('--')) {
       const [key, inline] = arg.slice(2).split('=');
@@ -65,7 +67,7 @@ export const init = (args) => {
   const readProject = (path) => (existsSync(join(root, path)) ? readFileSync(join(root, path), 'utf8') : undefined);
   const date = (args.date ?? new Date().toISOString()).slice(0, 10);
   const files = plan({
-    detection, sources, level, language: args.lang, techIds: args.techs, rules: args.rules, modules: args.modules, without: args.without, fable: args.fable, codeMode: args.codeMode, readProject, date,
+    detection, sources, level, language: args.lang, techIds: args.techs, rules: args.rules, modules: args.modules, without: args.without, fable: args.fable, codeMode: args.codeMode, panes: args.panes, readProject, date,
   }).map((file) => {
     const before = readProject(file.path);
     const kept = file.action === 'update' && GENERATED.test(file.path) && (!args.force || file.keep);
@@ -93,6 +95,7 @@ export const init = (args) => {
     without: args.without,
     fable: args.fable,
     codeMode: args.codeMode,
+    panes: Boolean(args.panes) && level !== 'lite',
     written: args.write,
     files: files.map(({ content, ...rest }) => rest),
   };

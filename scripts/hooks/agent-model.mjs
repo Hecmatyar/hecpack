@@ -8,12 +8,14 @@
 // are free, and so is a hecpack agent this version no longer ships (an older config may still list one, such
 // as hecpack:architect; Claude Code reports the unknown agent itself). A hecpack agent the project left
 // out (`without`, chosen at /init when another plugin does that job) is refused, and so is a design brief
-// (`[design]` first) to a general-purpose agent where the project has the design agents.
+// (`[design]` first) to a general-purpose agent where the project has the design agents. A pane (role.mjs) is a
+// role itself and starts none of the roles.
 // A project without the config is not set up by hecpack: the hook stays silent.
 
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { PANE_ROLES, paneAgent } from './role.mjs';
 
 export const CONFIG = '.claude/hecpack/config.json';
 const PLUGIN_ROOT = resolve(process.env.CLAUDE_PLUGIN_ROOT ?? fileURLToPath(new URL('../..', import.meta.url)));
@@ -70,6 +72,9 @@ export const modelReason = ({ agentModels, fable } = {}, type, call = {}, own = 
 export const withoutReason = (without, type) =>
   Array.isArray(without) && without.includes(type) && `${type} is left out in this project (without in ${CONFIG}): another plugin's agent or skill does this job here.`;
 
+export const paneReason = (pane, type) =>
+  Boolean(pane) && PANE_ROLES.some((role) => type === `hecpack:${role}`) && `You are a pane that plays ${pane}: roles are started by the orchestrator, never from a pane (hecpack core/worker.md). Do the work yourself, or end your turn with what you need.`;
+
 export const designReason = (agentModels, type, prompt) =>
   GENERIC.has(type) &&
   DESIGN_TAG.test(String(prompt ?? '')) &&
@@ -85,6 +90,7 @@ const main = () => {
   const { subagent_type: type, model, effort, prompt } = input.tool_input ?? {};
   if (retired(type)) return;
   const reason =
+    paneReason(paneAgent(), type) ||
     withoutReason(config.without, type) ||
     designReason(config.agentModels, type, prompt) ||
     modelReason(config, type, { model, effort }, agentDefaults(type));
