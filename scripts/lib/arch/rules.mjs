@@ -66,6 +66,7 @@ export const SEVERITY = {
   'token-literals': 'warn',
   'entry-only-index': 'warn',
   'deep-import': 'warn',
+  'module-contract': 'error',
   'kit-markup-late': 'warn',
   'one-caller': 'warn',
   'hook-depth': 'warn',
@@ -75,6 +76,29 @@ export const SEVERITY = {
   'test-shape': 'warn',
   'test-growth': 'warn',
 };
+
+// The rules that judge a file by itself, its imports and its folder: what the file tier runs (`arch.mjs --fast`).
+// Every other rule needs the whole graph or the docs.
+export const FILE_RULES = new Set([
+  'layer-up',
+  'sideways',
+  'dumb-smart',
+  'leaf-up',
+  'kit-size',
+  'folder-size',
+  'locale-parity',
+  'platform-pairs',
+  'token-literals',
+  'deep-import',
+  'kit-markup-late',
+  'central-helpers',
+  'comments',
+  'test-shape',
+]);
+export const fileTier = (rules) => ({
+  ...rules,
+  rules: { ...rules.rules, ...Object.fromEntries(Object.keys(SEVERITY).filter((rule) => !FILE_RULES.has(rule)).map((rule) => [rule, false])) },
+});
 
 const escape = (text) => text.replace(/[.+^${}()|[\]\\]/g, '\\$&');
 
@@ -319,7 +343,7 @@ export const check = (graph, rawRules, { paths } = {}) => {
       found.push({ rule: 'kit-size', file: node.path, note: `${node.lines} lines, ${node.imports.length + node.external.size} imports` });
     }
   }
-  for (const group of cyclesOf(graph)) {
+  for (const group of rules.on('cycle') ? cyclesOf(graph) : []) {
     if (only && !group.some((path) => only.has(path))) continue;
     const loop = loopOf(graph, group);
     found.push({ rule: 'cycle', file: loop[0], note: `${group.length} files: ${loop.join(' → ')}` });

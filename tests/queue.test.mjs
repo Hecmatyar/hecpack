@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { processes } from '../scripts/lib/claims.mjs';
-import { acquire, laneOrder, lanesOf, release, request, status } from '../scripts/lib/queue.mjs';
+import { acquire, laneOrder, lanesOf, polls, release, request, skipsCache, status } from '../scripts/lib/queue.mjs';
 import { PLUGIN, scratch } from './helpers.mjs';
 
 const project = (modules = { queue: true }) => {
@@ -51,6 +51,26 @@ test('the config adds lanes and takes commands out', () => {
   assert.deepEqual(lanesOf(root, 'npm test', root, modules), []);
 });
 
+test('a poll is a loop that sleeps and looks again at a job, or runs a heavy command again', () => {
+  const root = project();
+  for (const [poll, passes] of [
+    ['until grep -q done /tmp/c/tasks/b1.output; do sleep 5; done', 'sleep 5; tail -4 /tmp/c/tasks/b1.output'],
+    ['O=/tmp/c/tasks/b1.output; for i in 1 2; do grep -q ok $O && break; sleep 8; done', 'O=/tmp/c/tasks/b1.output; sleep 1; tail $O'],
+    ['while kill -0 42; do sleep 1; done', 'until curl -sf localhost:3000; do sleep 1; done'],
+    ['until [ -z "$(pgrep -f vitest)" ]; do sleep 5; done', 'echo "left: $(pgrep -f vitest)"; sleep 5'],
+    ["bash -c 'while pgrep -f x; do sleep 2; done'", "ssh host 'while pgrep -f x; do sleep 2; done'"],
+    ['while node "/p/scripts/queue.mjs" status | grep -q pid; do sleep 9; done', 'node "/p/scripts/queue.mjs" status'],
+    ['for i in 1 2; do npm test; sleep 60; done', 'for p in a b; do npx vitest run $p; done'],
+    ['while ps -p 42; do sleep 2; done', 'until [ -s out.log ]; do sleep 2; done'],
+  ]) {
+    assert.ok(polls(root, poll, root), poll);
+    assert.ok(!polls(root, passes, root), passes);
+  }
+  assert.ok(skipsCache('npx nx run-many -t test --skip-nx-cache', root));
+  assert.ok(skipsCache('turbo run test --force', root));
+  for (const line of ['npx nx run-many -t test --skip-nx-cache # why: a flaky cache', 'npx nx run-many -t test', 'echo --skip-nx-cache', 'git push --force']) assert.ok(!skipsCache(line, root), line);
+});
+
 test('a lane goes to one call at a time, in the order they came; other lanes run beside it', () => {
   const root = project();
   const now = Date.now();
@@ -89,7 +109,13 @@ test('a lease lives by the process of its command', async (t) => {
     const blocked = await acquire(root, { id: 'b', session: 's2', lanes: ['checks'], command: 'x' }, wait);
     assert.equal(blocked.status, 'waiting');
     assert.equal(blocked.by[0].run.pid, child.pid);
-    assert.deepEqual(status(root)[0].waiting, [], 'a call that gave up leaves the line');
+    // A call whose wait ran out keeps its place for a minute, for the same command of the same turn.
+    assert.deepEqual(status(root)[0].waiting.map((item) => item.id), ['b']);
+    assert.equal(request(root, ask('c', ['checks'], { session: 's3' }), {}).by.length, 2);
+    await acquire(root, { id: 'b2', session: 's2', lanes: ['checks'], command: 'x' }, wait);
+    assert.deepEqual(status(root)[0].waiting.map((item) => item.id), ['b2', 'c']);
+    assert.deepEqual(status(root, undefined, Date.now() + 2 * 60 * 1000)[0].waiting.map((item) => item.id), ['c']);
+    request(root, ask('c', ['e2e'], { session: 's3' }), {});
     release(root, 'a', { background: true });
     assert.equal(request(root, ask('b', ['checks']), { now: later }).status, 'waiting', 'moved to the background, still running');
   } finally {
@@ -113,6 +139,9 @@ test('the hook takes the lease and frees it, and never touches the input', () =>
   const cli = (...args) => spawnSync('node', [join(PLUGIN, 'scripts/queue.mjs'), ...args], { cwd: root, encoding: 'utf8' });
   assert.match(cli('status').stdout, /^checks: `npm test` of session s1, 0 min\ne2e: free\nbuild: free\n$/);
   assert.equal(cli('stop').status, 2);
+  const refused = (command) => JSON.parse(hook(root, { tool_use_id: 't2', tool_input: { command } })).hookSpecificOutput;
+  assert.match(refused('while kill -0 42; do sleep 1; done').permissionDecisionReason, /polls/);
+  assert.match(refused('npx nx run-many -t test --skip-nx-cache').permissionDecisionReason, /# why: <reason>/);
   hook(root, { ...call, hook_event_name: 'PostToolUseFailure' });
   assert.deepEqual(heldIn(root, 'checks'), []);
 
@@ -121,4 +150,6 @@ test('the hook takes the lease and frees it, and never touches the input', () =>
   assert.deepEqual(heldIn(root, 'checks'), [], 'off without the module');
   assert.equal(cli('status').status, 2);
   assert.equal(hook(scratch(), call), '', 'no config');
+  writeFileSync(join(root, '.claude/hecpack/config.json'), '{');
+  assert.match(JSON.parse(hook(root, call)).systemMessage, /^hecpack queue hook failed .*runs outside the queue/);
 });

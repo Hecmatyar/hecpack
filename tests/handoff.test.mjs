@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { recentNotes } from '../scripts/hooks/handoff.mjs';
+import { archivePane } from '../scripts/lib/handoff.mjs';
 import { PLUGIN, scratch } from './helpers.mjs';
 
 const DAY = 86400000;
@@ -85,6 +86,40 @@ test('sweep archives the stale notes nothing in use names and empties the old ar
   assert.match(cli(scratch(), 'sweep').out, /nothing to sweep/);
 });
 
+test('a run folder of a review is one entry, as old as its newest file; an open pane keeps its notes', () => {
+  const root = project({
+    'tmp/handoff/slice-cart/graph.md': ['# cart\n', 10],
+    'tmp/handoff/slice-cart/reports/1.md': '# just now\n',
+    'tmp/handoff/slice-old/graph.md': ['# old\n', 10],
+    'tmp/handoff/shots/a.md': ['# not ours\n', 10],
+    'tmp/handoff/pay-brief.md': ['# pay\n', 10],
+    'tmp/handoff/pay-answers.md': ['# yes\n', 10],
+    'tmp/handoff/gone-brief.md': ['# gone\n', 10],
+    'tmp/delegate/w1-p1.json': JSON.stringify({ pane: 'w1:p1', task: 'pay', files: ['pay-brief.md', 'pay-answers.md'] }),
+    'tmp/delegate/5e55.state.json': '{}',
+  });
+  utimesSync(join(root, 'tmp/handoff/slice-old'), new Date(Date.now() - 10 * DAY), new Date(Date.now() - 10 * DAY));
+  utimesSync(join(root, 'tmp/handoff/slice-cart'), new Date(Date.now() - 10 * DAY), new Date(Date.now() - 10 * DAY));
+  assert.deepEqual(recentNotes(root), ['tmp/handoff/slice-cart/']);
+  assert.match(cli(root, 'sweep').out, /kept tmp\/handoff\/pay-answers\.md: of the open pane w1:p1/);
+  assert.deepEqual(readdirSync(join(root, 'tmp/handoff')).sort(), ['archive', 'pay-answers.md', 'pay-brief.md', 'shots', 'slice-cart']);
+  assert.ok(existsSync(join(root, 'tmp/handoff/archive/slice-old/graph.md')));
+  assert.match(cli(root, 'archive', 'slice-cart').out, /archived tmp\/handoff\/slice-cart/);
+  utimesSync(join(root, 'tmp/handoff/archive/slice-old'), new Date(Date.now() - 15 * DAY), new Date(Date.now() - 15 * DAY));
+  cli(root, 'sweep');
+  assert.deepEqual(readdirSync(join(root, 'tmp/handoff/archive')).sort(), ['gone-brief.md', 'slice-cart'], 'two weeks in the archive');
+});
+
+test('a closed pane whose work is over takes its brief and reports with it, never the plan or what another pane has', () => {
+  const names = ['pay.md', 'pay-plan.md', 'pay-brief.md', 'pay-brief-2.md', 'pay-report.md', 'findings.md', 'shared.md', 'payments-brief.md'];
+  const files = { ...Object.fromEntries(names.map((name) => [`tmp/handoff/${name}`, '# x\n'])) };
+  const root = project({ ...files, 'tmp/delegate/w1-p2.json': JSON.stringify({ pane: 'w1:p2', task: 'other', files: ['shared.md'] }) });
+  assert.deepEqual(archivePane({ root, task: 'pay', files: ['pay-brief.md', 'pay-plan.md', 'findings.md', 'shared.md'] }), ['findings.md', 'pay-brief-2.md', 'pay-brief.md', 'pay-report.md']);
+  assert.deepEqual(list(root), ['pay-plan.md', 'pay.md', 'payments-brief.md', 'shared.md']);
+  const both = project({ ...files, 'tmp/delegate/w1-p3.json': JSON.stringify({ pane: 'w1:p3', task: 'pay', files: ['pay-brief.md'] }) });
+  assert.deepEqual(archivePane({ root: both, task: 'pay', files: ['findings.md'] }), ['findings.md'], 'another pane of the task is open');
+});
+
 test('a config that cannot be read stops the sweep', () => {
   const root = project({ '.claude/hecpack/config.json': '{', 'tmp/handoff/note.md': ['# note\n', 10] });
   assert.equal(cli(root, 'sweep').status, 1);
@@ -94,6 +129,10 @@ test('a config that cannot be read stops the sweep', () => {
 test('the list of recent notes skips the archive and the review bundles', () => {
   const root = project({ 'tmp/handoff/task.md': '# t\n', 'tmp/handoff/slice-cart-bundle.md': '# c\n', 'tmp/handoff/archive/done.md': '# d\n' });
   assert.deepEqual(recentNotes(root), ['tmp/handoff/task.md']);
+  for (let i = 0; i < 20; i += 1) writeFileSync(join(root, `tmp/handoff/n${i}.md`), '');
+  writeFileSync(join(root, 'tmp/handoff/task-report-2.md'), '');
+  assert.equal(recentNotes(root).length, 15);
+  assert.ok(!recentNotes(root).includes('tmp/handoff/task-report-2.md'));
   assert.deepEqual(recentNotes(scratch()), []);
 });
 

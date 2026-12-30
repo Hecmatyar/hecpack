@@ -1,25 +1,36 @@
 #!/usr/bin/env node
-// The review bundle of a feature: its graph, its links, its reads and its code in one markdown file, so a
-// reviewer reads that file instead of tracing the feature.
+// The review bundles of a feature: its contract, modules, links, data and code in markdown, so a reader judges those files
+// instead of tracing the feature. What stands in one: lib/bundle.mjs.
 //
-//   node bundle.mjs --feature <name>[/<folder>] [--out <file>] [--max-kb <n>] [--project <dir>]
-//   node bundle.mjs --changed [--max-kb <n>] [--project <dir>]
+//   node bundle.mjs <feature>[/<module>]… [--level module|flow|feature] [--whole] [--without '<glob>']… [--out <folder>] [--project <dir>]
 //
-// --feature takes the feature whole, changed or not. --changed writes one bundle per feature the uncommitted
-// files touch and lists the changed files no feature takes. Writes tmp/handoff/slice-<feature>-bundle.md in
-// the project (or --out, relative to the working directory) and nothing else; prints one line per bundle.
-// The project is the git work tree of the working directory (or --project). Exit code 2 on an unknown
-// feature (with the names there are) or a wrong argument.
+// <feature>/<module>: a module by its name in the bundle's `## Modules` ('cart/(features)' quoted, or cart/features), else a
+// folder, which narrows the feature. <feature> alone: every module; at the levels module and flow those with a change.
+//   --level module    these modules and their callers
+//   --level flow      these modules and the rest of the path of their data, the feature's other modules included
+//   --level feature   (the default) every module, its callers and the other places of its data
+//   --whole           the code as it is, changed or not: no lost line is quoted, the head says the user named it
+//   --without         files left out of the code and the changes; one the code needs stays context, marked out of scope.
+//                     * stays inside a folder, ** is any depth, a folder takes all under it
+//
+// Writes tmp/handoff/slice-<feature>[-<module>…]-bundle.md, over the budget …-<n>-bundle.md (or into --out, relative to the
+// working directory), removing the bundles an earlier run left there for the same target, and nothing else. Prints a line
+// a file, the paths of the project relative to its root:
+//   <path> ~<n>k tokens · <feature> <i>/<count> · <level> · <module>, <module>[ (part <k> of <n>)] · <n> files, <n> changed
+// The project is the git work tree of the working directory (or --project). Exit code 2 on an unknown feature, module or
+// folder (with the names there are) or a wrong argument.
 
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { buildBundle, DEFAULT_MAX_KB, findFeature, groupChanges, HANDOFF, loadProject, readChanges, UnknownFeature } from './lib/bundle.mjs';
+import { buildBundles, LEVELS, targetsOf } from './lib/bundle.mjs';
 import { TYPESCRIPT_MISSING } from './lib/code/typescript.mjs';
+import { readChanges } from './lib/review/changes.mjs';
+import { HANDOFF, loadProject, matcherOf, UnknownFeature } from './lib/review/project.mjs';
 
-const USAGE = 'usage: bundle.mjs --feature <name>[/<folder>] [--out <file>] | --changed  [--max-kb <n>] [--project <dir>]';
+const USAGE = "usage: bundle.mjs <feature>[/<module>]… [--level module|flow|feature] [--whole] [--without '<glob>']… [--out <folder>] [--project <dir>]";
 
 const workTree = (cwd) => {
   try {
@@ -30,59 +41,61 @@ const workTree = (cwd) => {
 };
 
 export const parseOptions = (argv, workingDir = process.cwd()) => {
-  const { values } = parseArgs({
+  const { values, positionals } = parseArgs({
     args: argv,
+    allowPositionals: true,
     options: {
-      feature: { type: 'string' },
-      changed: { type: 'boolean', default: false },
+      level: { type: 'string', default: 'feature' },
+      whole: { type: 'boolean', default: false },
+      without: { type: 'string', multiple: true, default: [] },
       out: { type: 'string' },
-      'max-kb': { type: 'string', default: String(DEFAULT_MAX_KB) },
       project: { type: 'string' },
     },
   });
-  if (!values.feature === !values.changed) throw new Error('expected --feature <name> or --changed');
-  if (values.out && values.changed) throw new Error('--out goes with --feature: --changed writes a file per feature');
-  const maxKb = Number(values['max-kb']);
-  if (!(maxKb > 0)) throw new Error('--max-kb wants a number above 0');
+  if (!positionals.length) throw new Error('expected a feature');
+  if (!LEVELS.includes(values.level)) throw new Error(`--level is one of ${LEVELS.join(', ')}`);
   const cwd = realpathSync(workingDir);
   const root = realpathSync(resolve(cwd, values.project ?? workTree(cwd) ?? cwd));
-  return { root, feature: values.feature ?? null, out: values.out ? resolve(cwd, values.out) : null, maxKb };
+  return { root, targets: positionals, level: values.level, whole: values.whole, without: values.without, out: values.out ? resolve(cwd, values.out) : join(root, HANDOFF) };
 };
 
-// → { exitCode, lines }: one line per bundle written, then what no feature takes.
-export const run = ({ root, feature, out, maxKb }) => {
-  const changes = readChanges(root);
-  if (!feature && !changes) return { exitCode: 2, lines: ['bundle: --changed needs a git work tree'] };
+// A target's own name in its files: two readings of one feature at different levels keep both.
+const NAMED_MODULES = 4;
+const fileKey = ({ feature, modules }) => {
+  const named = modules ? [...modules.slice(0, NAMED_MODULES), ...(modules.length > NAMED_MODULES ? [`and-${modules.length - NAMED_MODULES}`] : [])] : [];
+  return [feature.name, ...named].join('-').replace(/[^\p{L}\p{N}_-]+/gu, '-').replace(/-{2,}/g, '-').replace(/-$/, '');
+};
+const shownPath = (root, file) => {
+  const path = relative(root, file).split('\\').join('/');
+  return path.startsWith('../') ? file : path;
+};
+
+// → { exitCode, lines }: a line a bundle written.
+export const run = ({ root, targets, level = 'feature', whole = false, without = [], out = join(root, HANDOFF), budget }) => {
   const project = loadProject(root);
-  const lines = project.parsed ? [] : [`bundle: files only, no graph, importers and the locale and e2e files that name a feature found by text: it ${TYPESCRIPT_MISSING}`];
-  const groups = feature ? null : groupChanges(project, changes.paths);
-  for (const asked of feature ? [feature] : groups.features) {
-    let found;
-    try {
-      found = findFeature(project, asked);
-    } catch (error) {
-      if (!(error instanceof UnknownFeature)) throw error;
-      if (feature) return { exitCode: 2, lines: [`bundle: ${error.message}`] };
-      // Every file of the feature is deleted, or its note names no code.
-      lines.push(`${project.labels.get(asked) ?? asked}: changed, but no code of it is left to bundle`);
-      continue;
-    }
-    const bundle = buildBundle(project, found, { changes, maxKb });
-    const file = out ?? join(root, HANDOFF, `slice-${found.name.replace(/[^\p{L}\p{N}_-]+/gu, '-')}-bundle.md`);
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, bundle.text);
-    const size = Buffer.byteLength(bundle.text);
-    const shown = relative(root, file).split('\\').join('/');
-    lines.push(
-      `${shown.startsWith('../') ? file : shown} · ${Math.ceil(size / 1024)} KB (~${Math.ceil(size / 4000)}k tokens) · ${found.name}: ${bundle.files} files, ${bundle.changed} changed` +
-        (bundle.cut.length ? `, ${bundle.cut.length} cut to fit` : '') +
-        (bundle.over ? `, still over ${maxKb} KB` : ''),
-    );
+  let found;
+  try {
+    found = targetsOf(project, targets);
+  } catch (error) {
+    if (!(error instanceof UnknownFeature)) throw error;
+    return { exitCode: 2, lines: [`bundle: ${error.message}`] };
   }
-  if (groups) {
-    if (!groups.features.length) lines.push('no feature touched');
-    if (groups.other.length) lines.push(`no feature takes (${groups.other.length}):`, ...groups.other.map((path) => `  ${path}`));
-    if (groups.tests.length) lines.push(`tests, left out: ${groups.tests.length}`);
+  const idle = without.filter((glob) => !project.tree.files.some(matcherOf([glob])));
+  if (idle.length) return { exitCode: 2, lines: idle.map((glob) => `bundle: no file matches --without ${glob}`) };
+  const changes = readChanges(root);
+  const lines = project.parsed ? [] : [`bundle: files only, no graph, importers and the locale files that name a feature found by text: it ${TYPESCRIPT_MISSING}`];
+  mkdirSync(out, { recursive: true });
+  for (const target of found) {
+    const { bundles } = buildBundles(project, target, { changes, level, whole, without, ...(budget && { budget }) });
+    const key = fileKey(target);
+    const stale = new RegExp(`^slice-${key}(?:-\\d+)?-bundle\\.md$`);
+    for (const file of existsSync(out) ? readdirSync(out) : []) if (stale.test(file)) rmSync(join(out, file));
+    bundles.forEach((bundle, index) => {
+      const file = join(out, `slice-${key}${bundles.length > 1 ? `-${index + 1}` : ''}-bundle.md`);
+      writeFileSync(file, bundle.text);
+      const modules = `${bundle.modules.join(', ')}${bundle.part ? ` (part ${bundle.part.index} of ${bundle.part.count})` : ''}`;
+      lines.push(`${shownPath(root, file)} ~${Math.ceil(bundle.tokens / 1000)}k tokens · ${target.feature.name} ${index + 1}/${bundles.length} · ${level} · ${modules} · ${bundle.files} files, ${bundle.changed} changed`);
+    });
   }
   return { exitCode: 0, lines };
 };
@@ -96,6 +109,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     process.exit(2);
   }
   const { exitCode, lines } = run(options);
-  console.log(lines.join('\n'));
+  console[exitCode ? 'error' : 'log'](lines.join('\n'));
   process.exitCode = exitCode;
 }

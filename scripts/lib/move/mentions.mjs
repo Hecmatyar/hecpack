@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { within } from '../layout.mjs';
 
-const TEXT_FILE = /\.(?:[cm]?[jt]sx?|json|jsonc|md|mdx|ya?ml|toml|html|vue|svelte|astro)$/;
+export const TEXT_FILE = /\.(?:[cm]?[jt]sx?|json|jsonc|md|mdx|ya?ml|toml|html|vue|svelte|astro)$/;
 const SKIPPED = /(?:^|\/)(?:package-lock\.json|npm-shrinkwrap\.json|CHANGELOG\.md)$/;
 
 // skip: 'file:line' of the lines the move rewrites. → ['file:line path'] for every other line that names

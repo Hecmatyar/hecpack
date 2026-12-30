@@ -22,7 +22,7 @@ export const tokenLiterals = ({ root, layout, tree, graph, facts, covered }) => 
   const { tokens, iconFolders } = detectDesign(root, packages, tree);
   if (!tokens.length) return [];
   const sources = tokens.map(({ path, tool }) => ({ path, project: layout.projectOf(path), scale: SCALE_TOOLS.has(tool) || hasScale(root, tree, path) }));
-  const reaches = projectImports(graph);
+  const reaches = projectImports(graph, layout);
   return nodes.flatMap(({ path, project }) => {
     if (NOT_PRODUCT.test(path) || [...tokens.map((item) => item.path), ...iconFolders].some((own) => within(path, own))) return [];
     const mine = sources.filter((source) => source.project === '.' || source.project === project || reaches.get(project)?.has(source.project));
@@ -42,9 +42,10 @@ export const tokenLiterals = ({ root, layout, tree, graph, facts, covered }) => 
 
 const hasScale = (root, tree, path) => tree.files.some((file) => within(file, path) && SCALE.test(readFileSync(join(root, file), 'utf8')));
 
-// The packages each package imports from.
-const projectImports = (graph) => {
-  const found = new Map();
+// The packages each package declares or imports from.
+const projectImports = (graph, layout) => {
+  const dirs = new Map(layout.packages.filter((item) => item.name).map((item) => [item.name, item.dir]));
+  const found = new Map(layout.packages.map((item) => [item.dir, new Set([...(item.deps ?? [])].filter((name) => dirs.has(name)).map((name) => dirs.get(name)))]));
   for (const node of graph.nodes.values()) {
     for (const { target } of node.imports) {
       const other = graph.nodes.get(target).project;

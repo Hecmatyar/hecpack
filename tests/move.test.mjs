@@ -262,7 +262,7 @@ export const Steps = [Card, Empty, Hint];
     read(root, 'libs/a/src/index.ts'),
     `export * from './blocks/Card';
 export * from './blocks/Empty';
-export * from './blocks/Hint';
+export { Hint } from './blocks/Hint';
 `,
   );
   // The own alias turns relative; an unexported internal of the old package is a to-do.
@@ -304,6 +304,94 @@ export const Screen = [Empty, Steps] as EmptyKind[];
   assert.equal(read(root, 'apps/app/src/Other.tsx'), `import { Card, Empty } from '@demo/a';\n\nexport const Other = [Card, Empty];\n`);
 });
 
+test('an importer that leaves its package takes the alias for a module moved inside the package, a to-do for an internal one', { skip }, (t) => {
+  const root = repo(t, {
+    'libs/a/src/index.ts': `export const a = 1;\n`,
+    'libs/b/src/index.ts': `export * from './pub/Pub';\n`,
+    'libs/b/src/pub/Pub.tsx': `export const Pub = 1;\n`,
+    'libs/b/src/internal/secret.ts': `export const secret = 1;\n`,
+    'libs/b/src/steps/Steps.tsx': `import { secret } from '../internal/secret';\nimport { Pub } from '../pub/Pub';\n\nexport const Steps = [Pub, secret];\n`,
+  });
+  const { exitCode, lines } = run(root, [
+    ['libs/b/src/steps/Steps.tsx', 'libs/a/src/steps/Steps.tsx'],
+    ['libs/b/src/pub/Pub.tsx', 'libs/b/src/shared/Pub.tsx'],
+    ['libs/b/src/internal/secret.ts', 'libs/b/src/lib/secret.ts'],
+  ]);
+  assert.equal(exitCode, 1);
+  assert.equal(read(root, 'libs/a/src/steps/Steps.tsx'), `import { secret } from '../../../b/src/lib/secret';\nimport { Pub } from '@demo/b';\n\nexport const Steps = [Pub, secret];\n`);
+  assert.deepEqual(lines.filter((line) => line.startsWith('todo: ')), [`todo: libs/a/src/steps/Steps.tsx: '../../../b/src/lib/secret' reaches into libs/b, which @demo/b does not export`]);
+  assert.equal(read(root, 'libs/a/src/index.ts'), `export const a = 1;\n`);
+  assert.equal(read(root, 'libs/b/src/index.ts'), `export * from './shared/Pub';\n`);
+});
+
+test('a module left-behind importers take through the new entry is exported there by name, its types marked', { skip }, (t) => {
+  const root = repo(t, {
+    'libs/a/src/index.ts': '',
+    'libs/b/src/index.ts': '',
+    'libs/b/src/user.ts': `export const User = 1;\nexport type User = number;\nexport interface IUser {}\nexport const secret = 1;\n`,
+    'libs/b/src/kinds.ts': `export type Kind = 1;\n`,
+    'libs/b/src/Page.tsx': `import { User, type IUser } from './user';\nimport type { Kind } from './kinds';\n\nexport const Page = User as IUser as Kind;\n`,
+  });
+  assert.equal(run(root, [['libs/b/src/user.ts', 'libs/a/src/user.ts'], ['libs/b/src/kinds.ts', 'libs/a/src/kinds.ts']]).exitCode, 0);
+  assert.equal(read(root, 'libs/a/src/index.ts'), `export { User, type IUser } from './user';\nexport type { Kind } from './kinds';\n`);
+  assert.match(read(root, 'libs/b/src/Page.tsx'), /^import \{ User, type IUser \} from '@demo\/a';\nimport type \{ Kind \} from '@demo\/a';/);
+});
+
+test('a deep import from another package stays relative, with its mocks and comments', { skip }, (t) => {
+  const deep = (folder) => `// eslint-disable-next-line no-restricted-imports
+import { apply } from '../../../../libs/a/src/details/${folder}/apply';
+
+jest.mock('../../../../libs/a/src/details/${folder}/apply');
+const actual = jest.requireActual('../../../../libs/a/src/details/${folder}/apply');
+`;
+  const index = `export * from './details/Details';\n`;
+  const root = repo(t, {
+    'libs/a/src/index.ts': index,
+    'libs/a/src/details/Details.tsx': `export const Details = 1;\n`,
+    'libs/a/src/details/lib/apply.ts': `export const apply = 1;\n`,
+    'apps/app/src/hooks/apply.test.ts': deep('lib'),
+  });
+  const { exitCode, lines } = run(root, [['libs/a/src/details/lib/apply.ts', 'libs/a/src/details/steps/apply.ts']]);
+  assert.equal(exitCode, 0, lines.join('\n'));
+  assert.equal(read(root, 'apps/app/src/hooks/apply.test.ts'), deep('steps'));
+  assert.equal(read(root, 'libs/a/src/index.ts'), index);
+});
+
+test('the named file alone switches between .tsx and .ts, in place or moved with its group; JSX stays in .tsx', { skip }, (t) => {
+  const deck = (path) => `import { pictures } from '${path}';\n\nexport const Deck = pictures;\n`;
+  const root = repo(t, {
+    'libs/a/src/promo/pictures.tsx': `export const pictures = 1;\n`,
+    'libs/a/src/promo/pictures.test.tsx': `import { pictures } from './pictures';\n\ntest('pictures', () => pictures);\n`,
+    'libs/a/src/promo/Deck.tsx': deck('./pictures.js'),
+    'libs/a/src/promo/Row.tsx': `export const Row = () => <b />;\n`,
+  });
+  const retype = run(root, [['libs/a/src/promo/pictures.tsx', 'libs/a/src/promo/pictures.ts']]);
+  assert.equal(retype.exitCode, 0, retype.lines.join('\n'));
+  assert.ok(exists(root, 'libs/a/src/promo/pictures.ts') && exists(root, 'libs/a/src/promo/pictures.test.tsx') && !exists(root, 'libs/a/src/promo/pictures.tsx'));
+  assert.equal(read(root, 'libs/a/src/promo/Deck.tsx'), deck('./pictures.js'));
+
+  assert.equal(run(root, [['libs/a/src/promo/pictures.ts', 'libs/a/src/cards/cardPictures.tsx']]).exitCode, 0);
+  assert.ok(exists(root, 'libs/a/src/cards/cardPictures.tsx') && exists(root, 'libs/a/src/cards/cardPictures.test.tsx'));
+  assert.equal(read(root, 'libs/a/src/promo/Deck.tsx'), deck('../cards/cardPictures.js'));
+
+  const jsx = run(root, [['libs/a/src/promo/Row.tsx', 'libs/a/src/promo/Row.ts']]);
+  assert.equal(jsx.exitCode, 2);
+  assert.match(jsx.lines[0], /Row\.tsx:1 still has JSX/);
+});
+
+test('a test alone gains or loses a platform segment, and a source file may not', { skip }, (t) => {
+  const badge = 'libs/a/src/badge/Badge';
+  const text = `import { Badge } from './Badge';\n\ntest('badge', () => Badge);\n`;
+  const root = repo(t, { [`${badge}.tsx`]: `export const Badge = 1;\n`, [`${badge}.ios.tsx`]: `export const Badge = 2;\n`, [`${badge}.test.tsx`]: text });
+  assert.equal(run(root, [[`${badge}.test.tsx`, `${badge}.ios.test.tsx`]]).exitCode, 0);
+  assert.equal(read(root, `${badge}.ios.test.tsx`), text);
+  assert.ok(exists(root, `${badge}.tsx`) && exists(root, `${badge}.ios.tsx`) && !exists(root, `${badge}.test.tsx`));
+  assert.equal(run(root, [[`${badge}.ios.test.tsx`, `${badge}.test.ts`]]).exitCode, 0);
+  const source = run(root, [[`${badge}.tsx`, `${badge}.web.tsx`]]);
+  assert.equal(source.exitCode, 2);
+  assert.match(source.lines.join('\n'), /changes the suffix/);
+});
+
 // A single-package app with an @/* alias in a commented tsconfig, as Next and Vite templates write it.
 const APP = {
   'package.json': JSON.stringify({ name: 'shop', dependencies: { next: '15.0.0' } }),
@@ -336,6 +424,18 @@ test('a route folder moves only with --routes', { skip }, (t) => {
   assert.match(refused.lines[0], /touches the route folder src\/app: its file paths are URLs; pass --routes/);
   assert.equal(run(root, [['src/app/page.tsx', 'src/app/shop/page.tsx']], { routes: true }).exitCode, 0);
   assert.equal(read(root, 'src/app/shop/page.tsx'), `import { Cart } from '@/features/cart/Cart';\n\nexport default Cart;\n`);
+});
+
+test('a route moves into a route group without --routes: its address stays, its links follow', { skip }, (t) => {
+  const root = repo(t, { ...APP, 'src/app/layout.tsx': `import './global.css';\n\nexport default 1;\n`, 'src/app/global.css': '', 'src/app/plan/page.tsx': `export default 1;\n` }, {});
+  const { exitCode, lines } = run(root, [['src/app/layout.tsx', 'src/app/(shop)/layout.tsx'], ['src/app/plan', 'src/app/(shop)/plan']]);
+  assert.equal(exitCode, 0, lines.join('\n'));
+  assert.match(read(root, 'src/app/(shop)/layout.tsx'), /'\.\.\/global\.css'/);
+  assert.ok(exists(root, 'src/app/(shop)/plan/page.tsx') && !exists(root, 'src/app/plan'));
+  assert.equal(run(root, [['src/app/(shop)/plan', 'src/app/(shop)/plans']]).exitCode, 2);
+  // A pages folder has no groups: the parentheses are part of the address.
+  const pages = repo(t, { 'package.json': APP['package.json'], 'pages/plan.tsx': `export default 1;\n` }, {});
+  assert.equal(run(pages, [['pages/plan.tsx', 'pages/(shop)/plan.tsx']]).exitCode, 2);
 });
 
 test('NodeNext .js specifiers keep their extension; component files keep their markup', { skip }, (t) => {

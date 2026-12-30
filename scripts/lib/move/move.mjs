@@ -40,7 +40,8 @@ export const move = ({ root, layout, moves: pairs, dryRun = false, format = true
   const edited = [...new Set(edits.map(({ path }) => mapPath(path) ?? path))].sort();
   const lines = moves.flatMap(describeMove);
   // Read before anything is written; a moved file is named by its new path.
-  const mentions = findMentions({ root, tree, layout, paths: moves.map(({ from }) => from), skip: editedLines(root, edits) }).map((mention) => {
+  const old = moves.flatMap(({ from, to, files }) => (from === to ? files.map(([path]) => path) : [from]));
+  const mentions = findMentions({ root, tree, layout, paths: old, skip: editedLines(root, edits) }).map((mention) => {
     const [file, rest] = [mention.slice(0, mention.indexOf(':')), mention.slice(mention.indexOf(':'))];
     return `${mapPath(file) ?? file}${rest}`;
   });
@@ -110,7 +111,7 @@ const editedLines = (root, edits) => {
   return lines;
 };
 
-const capped = (lines, limit, what) =>
+export const capped = (lines, limit, what) =>
   lines.length > limit ? [...lines.slice(0, limit), `… and ${lines.length - limit} more ${what}`] : lines;
 
 // A folder is one line; a module group lists each file.
@@ -127,7 +128,7 @@ const sortEdits = (edits) => [...edits].sort((a, b) => (a.path < b.path ? -1 : a
 
 // The packages a move touched, and the project's own check for them: a scoped command (nx -p) when the
 // project has one, else its commands as they are.
-const nextStep = (layout, moves, edited, validation) => {
+export const nextStep = (layout, moves, edited, validation) => {
   const projects = [...new Set([...moves.flatMap(({ from, to }) => [from, to]), ...edited].map(layout.projectOf))].sort();
   const names = projects.map((dir) => {
     const item = layout.packages.find((pkg) => pkg.dir === dir);

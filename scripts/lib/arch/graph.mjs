@@ -62,11 +62,12 @@ export const reachedByImport = (node, layout) =>
 
 // → { nodes: Map path → { path, project, unit, lines, ui, imports: [{ target, line, typeOnly }],
 // external: Set, dependents: Set }, files }. imports: a file's imports when the caller keeps them (cache.mjs).
-export const buildGraph = ({ root, layout, tree, source, imports = (path) => importsOf(source(path)) }) => {
+// only: a Set of the files to read; the others get their place and nothing of their text (the file tier).
+export const buildGraph = ({ root, layout, tree, source, imports = (path) => importsOf(source(path)), only = null }) => {
   const files = tree.files.filter((path) => CODE_FILE.test(path) && !TEST_FILE.test(path));
   const nodes = new Map();
   for (const path of files) {
-    const text = readFileSync(join(root, path), 'utf8');
+    const text = only && !only.has(path) ? '' : readFileSync(join(root, path), 'utf8');
     nodes.set(path, {
       path,
       ...placeOf(layout, path),
@@ -79,6 +80,7 @@ export const buildGraph = ({ root, layout, tree, source, imports = (path) => imp
   }
   const resolveModule = createResolver({ layout, tree });
   for (const node of nodes.values()) {
+    if (only && !only.has(node.path)) continue;
     const seen = new Set();
     for (const entry of imports(node.path)) {
       const { target, external } = resolveModule(node.path, entry.specifier);

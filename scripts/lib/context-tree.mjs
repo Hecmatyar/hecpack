@@ -428,10 +428,10 @@ export const contextTree = ({ root, claudeHome, pluginRoot }) => {
   }
   const linkedFrom = new Set(Object.values(graph).flatMap((set) => [...set]));
   const ruleDocs = new Set(findDocs(root, []).map((doc) => doc.path));
-  // The backlog is data every session reads and appends by rule (session.md § Backlog), not a doc to link.
+  // Data named by rule, not docs to link: the backlog (session.md § Backlog) and the feature notes (code.md § One mechanism).
   const candidates = Object.keys(files).filter((key) =>
     files[key].scope === 'project' &&
-    !key.startsWith('.claude/skills/') && !key.startsWith('.claude/agents/') && !key.startsWith(BACKLOG_DIR) &&
+    !key.startsWith('.claude/skills/') && !key.startsWith('.claude/agents/') && !key.startsWith(BACKLOG_DIR) && !key.startsWith('.claude/hecpack/features/') &&
     (key.startsWith('.claude/') || ['CLAUDE.md', 'AGENTS.md'].includes(posix.basename(key)) || ruleDocs.has(key)));
   const pathRuleKeys = new Set(pathRules.map((rule) => rule.p));
   const orphans = candidates.filter((key) => !reached.has(key) && !linkedFrom.has(key) && !pathRuleKeys.has(key)).map((key) => ({ p: key, tok: tok(files[key].text) })).sort((a, b) => b.tok - a.tok);

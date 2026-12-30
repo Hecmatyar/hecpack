@@ -24,11 +24,12 @@ How a UI is built, for React and its relatives first; the rules hold for any com
 
 React and similar. Fix each where the task touches it, unless the project's compiler or framework already rules it out (check, do not assume). Never in a component or hook:
 
-- a subscription for a value not shown now: the part that shows it subscribes, and is rendered only while it shows;
+- a subscription for a value not shown now (the part that shows it subscribes, and is rendered only while it shows) or needed only in a handler (read it there);
 - a selector that computes (filter, sort, map) or returns a new array or object on every call: select the raw value and derive from it, memoized where it costs;
 - a list whose rows have no memo boundary, or a whole form or list re-rendered on every keystroke;
 - a listener, a timer or a closed modal per list item: one for the list, given the item it is about;
 - a clock finer than what is shown (a tick a second under a label in minutes);
+- with the React Compiler on, a `try` / `finally`, or a `&&`, `?:` or `?.` inside a `try`: it leaves the whole function unmemoized without an error (use `promise.finally`, move the expression out);
 - work for a hidden screen, tab or closed panel.
 
 ## Tests of screens
@@ -38,4 +39,4 @@ React and similar. Fix each where the task touches it, unless the project's comp
 - A feature on several platforms gets a test on each in the same task; shared logic is no reason to skip one, only a real block, named in a comment next to the test.
 - A new screen or main action gets its smoke check in the same task; every route and main menu entry is opened by a smoke test or listed as exempt with the reason.
 - One selector convention across the suite: test ids in one stable format, names matched exactly, never by substring. Screenshots only of key states, with no dynamic data (dates, counters, relative times) in the frame.
-- Steps fire when the screen is ready, never after a fixed wait; after an action that writes to the server, a test never reloads or leaves the page before it shows the write landed.
+- Steps fire when the screen is ready, never after a fixed wait, and no wait stands before a tap whose runner already waits for its target; after an action that writes to the server, a test never reloads or leaves the page before it shows the write landed.

@@ -21,7 +21,7 @@ export const ARCHITECTURE = '.claude/hecpack/architecture.md';
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)__tests__\//;
 const LOCKFILE = /(?:^|\/)(?:package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?)$/;
 // What tests share by convention; a runner's config may name more (namedByConfig).
-const SHARED =
+export const SHARED =
   /(?:^|\/)(?:(?:jest|vitest|vite|babel)[\w.-]*\.(?:config|preset|setup|workspace)\.(?:[cm]?[jt]s|json)|\.babelrc[\w.]*|(?:setup-?tests?|test-?setup)\.[cm]?[jt]sx?)$|(?:^|\/)__mocks__\//i;
 const RUNNER_CONFIG = /^(jest|vitest)\.config\.(?:[cm]?[jt]s|json)$/;
 // Root files every package is checked with.
@@ -108,7 +108,16 @@ export const gitChanged = (root, paths = []) => {
   return changed.filter((path) => path.startsWith(prefix)).map((path) => path.slice(prefix.length));
 };
 
-export const headText = (root, path) => git(root, ['show', `HEAD:./${path}`]);
+// A file's text now, or in git: from 'HEAD:' or ':' (staged). null where it is not.
+export const textAt = (root, path, from = null) => {
+  if (from) return git(root, ['show', `${from}./${path}`]);
+  try {
+    return readFileSync(join(root, path), 'utf8');
+  } catch {
+    return null;
+  }
+};
+export const headText = (root, path) => textAt(root, path, 'HEAD:');
 
 // A manifest counts for the tests when its dependencies, runner settings or entries changed since HEAD, not its
 // scripts or version.
@@ -117,7 +126,7 @@ const MANIFEST_KEYS = [
   ...['jest', 'vitest', 'babel', 'type', 'main', 'module', 'exports', 'imports'],
 ];
 
-const manifestShared = (root, path) => {
+export const manifestShared = (root, path) => {
   const before = headText(root, path);
   if (before === null) return true;
   const read = (text) => {
@@ -128,6 +137,16 @@ const manifestShared = (root, path) => {
     return read(before) !== read(readFileSync(join(root, path), 'utf8'));
   } catch {
     return true;
+  }
+};
+
+// A manifest whose version alone changed since HEAD: nothing the checks read.
+const versionOnly = (root, path) => {
+  const bare = (text) => JSON.stringify({ ...JSON.parse(text), version: null });
+  try {
+    return bare(headText(root, path)) === bare(readFileSync(join(root, path), 'utf8'));
+  } catch {
+    return false;
   }
 };
 
@@ -184,7 +203,7 @@ const reaching = (graph, path) => {
 };
 
 // Without a graph: the packages whose manifests lead to the given ones.
-const dependents = (root, layout, dirs) => {
+const dependents = (layout, dirs) => {
   const reached = new Set(dirs);
   for (let size = -1; size !== reached.size; ) {
     size = reached.size;
@@ -206,7 +225,7 @@ export const relatedForm = (body, list) => {
   const plain = body.replace(/\s--(?:coverage(?:\.\w+)*|watch|watchAll)(?:=\S+)?(?=\s|$)/g, '');
   const vitest = /((?:^|[\s/])vitest)(?:\s+(?:run|watch|dev))?(?=\s|$)/;
   if (vitest.test(plain)) {
-    return `${plain.replace(vitest, (match, program) => `${program} related ${list} --run`)} --passWithNoTests --coverage.enabled=false`;
+    return `${plain.replace(vitest, (_, program) => `${program} related ${list} --run`)} --passWithNoTests --coverage.enabled=false`;
   }
   const scripts = /(?:^|\s)react-scripts\s+test(?=\s|$)/.test(plain);
   if (scripts || /(?:^|[\s/])jest(?:\.js)?(?=\s|$)/.test(plain)) {
@@ -216,7 +235,8 @@ export const relatedForm = (body, list) => {
 };
 
 // files: [{ path, deleted }]; importers: readImporters' map, or null without TypeScript.
-// → { runs: [{ check, command, cwd, why, shown: the command with a long file list cut }], notes: what is not run and why, uncovered: paths no check takes }.
+// → { runs: [{ check, command, cwd, why, shown: the command with a long file list cut, fansOut: it runs many packages,
+// compound: several commands in one }], notes: what is not run and why, uncovered: paths no check takes }.
 export const planValidation = ({ root, files, checks, source, layout, tree, importers }) => {
   const runs = [];
   const notes = new Set();
@@ -257,23 +277,27 @@ export const planValidation = ({ root, files, checks, source, layout, tree, impo
       if (form === null || (form !== command && existsSync(join(root, '.pnp.cjs')))) notes.add(`${what} (it edits files)`);
       else if (!runs.some((run) => run.command === form && run.cwd === dir)) {
         const reason = form === command ? why : [why, `the checking form of ${command}, which edits files`].filter(Boolean).join('; ');
-        runs.push({ check, command: form, cwd: dir, ...(reason && { why: reason }), ...(shown && { shown }), ...(FANS_OUT.test(bodyOf(dir, command)) && { fansOut: true }) });
+        runs.push({ check, command: form, cwd: dir, ...(reason && { why: reason }), ...(shown && { shown }), ...(FANS_OUT.test(bodyOf(dir, command)) && { fansOut: true }), ...(COMPOUND.test(bodyOf(dir, form)) && { compound: true }) });
       }
     }
   };
 
-  const live = files.filter((file) => !NO_CHECK.test(file.path));
-  const js = live.filter((file) => languageOf(file.path) === 'js' || LOCKFILE.test(file.path));
+  // A picture or a font says nothing to a check, but one that is gone breaks what still imports it.
+  const missed = ({ path, deleted }) => deleted && NO_CHECK.test(path) && !!importers?.get(path)?.size;
   const cover = (list) => list.forEach((file) => covered.add(file.path));
+  const isManifest = (path) => basename(path) === 'package.json';
+  const bumps = files.filter(({ path, deleted }) => !deleted && isManifest(path) && versionOnly(root, path));
+  cover(bumps);
+  const live = files.filter((file) => (!NO_CHECK.test(file.path) || missed(file)) && !bumps.includes(file));
+  const js = live.filter((file) => languageOf(file.path) === 'js' || LOCKFILE.test(file.path) || missed(file));
   const coverDirs = (take) => cover(js.filter((file) => take(layout.projectOf(file.path))));
   const changedDirs = new Set(js.map((file) => layout.projectOf(file.path)));
   const graph = importers && { importers, layout, fileSet: tree.fileSet };
   const reached = new Map(js.map((file) => [file.path, graph ? reaching(graph, file.path) : new Set()]));
-  const isManifest = (path) => basename(path) === 'package.json';
   const sharedManifests = new Set(js.filter(({ path, deleted }) => isManifest(path) && (deleted || manifestShared(root, path))).map((file) => file.path));
   const everywhere = js.some(({ path }) => ROOT_CONFIG.test(path) || LOCKFILE.test(path) || (path === 'package.json' && sharedManifests.has(path)));
 
-  const affected = everywhere ? new Set(dirs) : graph ? new Set(changedDirs) : dependents(root, layout, changedDirs);
+  const affected = everywhere ? new Set(dirs) : graph ? new Set(changedDirs) : dependents(layout, changedDirs);
   for (const paths of reached.values()) for (const path of paths) affected.add(layout.projectOf(path));
   const order = (set) => dirs.filter((dir) => set.has(dir));
 
@@ -381,7 +405,8 @@ export const planValidation = ({ root, files, checks, source, layout, tree, impo
     if (SHARED.test(path)) return `${path} is shared by the tests`;
     if (sharedManifests.has(path)) return `${path} changed what the tests load`;
     if (LOCKFILE.test(path) && !sharedManifests.size) return `${path} changed the installed packages`;
-    return CODE_FILE.test(path) && !TEST_FILE.test(path) && namedByConfig(dir, path) ? `the runner config of ${label(dir)} names ${path}` : null;
+    // A JSON too: a tsconfig whose paths the runner maps, a fixture or a preset.
+    return (CODE_FILE.test(path) || (/\.json5?$/.test(path) && !isManifest(path))) && !TEST_FILE.test(path) && namedByConfig(dir, path) ? `the runner config of ${label(dir)} names ${path}` : null;
   };
 
   const testCheck = (test) => {

@@ -304,8 +304,9 @@ const config = ({ level, language, techs, rules = [], agentList, without = [], b
 });
 
 // The backlog (session.md § Backlog owns its rules): the README says what each file is; the lists start empty
-// and are the user's from then on, so even --force never overwrites them.
-const BACKLOG_FILES = [
+// and are the user's from then on, so even --force never overwrites them. A new project gets no improvements.md; one an
+// earlier version wrote is never touched, and the README goes on naming it while it is there.
+const backlogFiles = ({ improvements }) => [
   {
     name: 'README.md',
     keep: false,
@@ -314,7 +315,7 @@ const BACKLOG_FILES = [
       '',
       'What is known but not done yet, in git; every session reads these files and appends only what it cannot fix now: a finding is fixed in the task that finds it.',
       '',
-      '- `improvements.md`: «could be better» and «could be simpler» in code, tools and tests; it only shrinks (no new entries: a task does what it finds or asks).',
+      ...(improvements ? ['- `improvements.md`: «could be better» and «could be simpler» in code, tools and tests; it only shrinks (no new entries: a task does what it finds or asks).'] : []),
       '- `tech-debt.md`: what a task could not fix now: deferred fixes, known gaps, workarounds, version-blocked bumps, items waiting on an account or a deploy.',
       '- `checks.md`: manual checks only you can make (a device, an account, a look), with the exact steps and what should happen; deleted once you confirm one or a passing e2e covers it.',
       '- `plans.md`: plans written and not carried out yet, a link to each.',
@@ -323,7 +324,6 @@ const BACKLOG_FILES = [
       '',
     ].join('\n'),
   },
-  { name: 'improvements.md', keep: true, content: '# Improvements\n' },
   { name: 'tech-debt.md', keep: true, content: '# Tech debt\n' },
   { name: 'checks.md', keep: true, content: '# Checks\n' },
   { name: 'plans.md', keep: true, content: '# Plans\n' },
@@ -715,7 +715,7 @@ export const plan = ({ detection, sources, level, language, techIds, rules = [],
     { ...merged(`${HOME}/stack.md`, stackMd({ detection, techs, sources: chosen, date, rules, answers, agentList })), id: 'stack', note: NOTES.stack },
     ...(level === 'lite' ? [] : [{ ...merged(`${HOME}/project-map.md`, projectMapMd({ detection, date, before: readProject(`${HOME}/project-map.md`) }), { loose: true }), id: 'projectMap', note: NOTES.projectMap }]),
     ...(released ? [{ ...merged(RELEASE, releaseMd({ release: detection.release, live: answers.live, date })), id: 'release', note: NOTES.release }] : []),
-    ...(level === 'lite' ? [] : BACKLOG_FILES.map((file) => ({ path: `${BACKLOG_DIR}${file.name}`, content: file.content, keep: file.keep, id: 'backlog', note: NOTES.backlog }))),
+    ...(level === 'lite' ? [] : backlogFiles({ improvements: exists(`${BACKLOG_DIR}improvements.md`) }).map((file) => ({ path: `${BACKLOG_DIR}${file.name}`, content: file.content, keep: file.keep, id: 'backlog', note: NOTES.backlog }))),
     { path: claudeMd, content: withSection(readProject(claudeMd) ?? '', claudeSection(level)), id: 'claudeMd', note: NOTES.claudeMd },
     ...(codeMode ? [{ path: CODE_MODE_SETTINGS, content: withCodeMode(readProject(CODE_MODE_SETTINGS)), id: 'codeMode', note: NOTES.codeMode }] : []),
   ];

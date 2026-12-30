@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { askReason, bashWrites, calls, fileReason, gitReason, manifestReason, readOnlyReason, runReason, versionOnly } from '../scripts/hooks/guard.mjs';
+import { askReason, bashWrites, calls, commands, fileReason, gitReason, manifestReason, readOnlyReason, runReason, toolReason, versionOnly } from '../scripts/hooks/guard.mjs';
 import { agentReminder, agentTranscript } from '../scripts/hooks/agent-context.mjs';
 import { formatters } from '../scripts/hooks/format.mjs';
 import { PLUGIN, scratch } from './helpers.mjs';
@@ -29,6 +29,32 @@ test('a line is read by the programs it runs, behind wrappers, runners and bash 
   assert.deepEqual(calls('echo $(xcrun simctl boot X) 2>&1 | tee log', '/p').map((call) => call.program), ['echo', 'xcrun', 'tee']);
 });
 
+test('text is no command: quotes, comments, here-documents and another host; what a line hands on to run is', () => {
+  const programs = (line) => calls(line, '/p').map((call) => call.program);
+  for (const [text, runs, program] of [
+    ['echo "run \\`npx jest\\` later"', 'echo "run `npx jest` later"', 'jest'],
+    ["echo '$(npx jest)'", 'echo "a $(npx jest)"', 'jest'],
+    ["git commit -m \"$(cat <<'EOF'\nfix: don't (yet) run `npm publish`\nEOF\n)\"", 'git commit -m "$(npm publish)"', 'npm'],
+    ["cat > a.sh <<'EOF'\n$(npx jest)\nEOF", 'cat > a.sh <<EOF\n$(npx jest)\nEOF', 'jest'],
+    ["cat <<'EOF' | grep x\nnpx jest\nEOF", 'cat <<EOF | bash\nnpx jest\nEOF', 'jest'],
+    ["ssh host 'npx jest'", "env CI=1 bash -lc 'npx jest'", 'jest'],
+    ['echo npx jest | tee a', 'echo npx jest | sh', 'jest'],
+    ['ls # npx jest', "ls # it's\nnpx jest", 'jest'],
+    ['ls 2>jest >>jest', 'npx jest>out', 'jest'],
+    ['find . -name jest', "find . -exec jest {} ';'", 'jest'],
+    ['command -v jest', 'timeout 60 nice -n 5 jest', 'jest'],
+    ['node x.mjs jest', 'node node_modules/.bin/jest', 'jest'],
+    ['n=$((1<<3))', 'n=$((1<<3))\njest', 'jest'],
+    ['files=(jest a)', 'npm -w app exec -- jest', 'jest'],
+    ['npx eslint "playwright test"', 'npx concurrently "npm:dev" "playwright test"', 'playwright'],
+  ]) {
+    assert.ok(!programs(text).includes(program), text);
+    assert.ok(programs(runs).includes(program), runs);
+  }
+  assert.deepEqual(calls('(cd app && ls); pwd', '/p').map((call) => call.cwd), ['/p/app', '/p'], 'a subshell keeps its folder');
+  assert.deepEqual(commands('cd app && echo $(date) | tee log'), ['cd app', 'echo $(date)', 'date', 'tee log']);
+});
+
 test('e2e runs, app builds, simulator boots and dependency changes ask; checks and web builds pass', () => {
   const scripts = () => ({ 'test:e2e': 'playwright test', verify: 'tsc --noEmit && vitest run', ship: 'eas submit -p ios', build: 'vite build' });
   const ask = (line) => runReason(line, '/p', scripts);
@@ -37,6 +63,55 @@ test('e2e runs, app builds, simulator boots and dependency changes ask; checks a
   for (const line of ['xcrun simctl boot "iPhone 16"', 'open -a Simulator', 'emulator -avd Pixel_8', 'maestro start-device --platform ios']) assert.match(ask(line), /simulator/, line);
   for (const line of ['npm install lodash', 'npm i -D vitest', 'yarn add zod', 'pnpm remove x', 'npm update', 'npx expo install expo-camera', 'pip install requests', 'cargo add serde', 'npm audit fix']) assert.match(ask(line), /dependency change/, line);
   for (const line of ['npm install', 'npm ci', 'pnpm i --frozen-lockfile', 'npm test', 'npm run verify', 'npm run build', 'npx tsc --noEmit', 'npx playwright install', 'nx run app:test', 'rg "playwright test" src', 'git log -S eas', 'xcrun simctl list', 'pip install -r requirements.txt']) assert.equal(ask(line), undefined, line);
+});
+
+test('a form that starts nothing passes, its neighbour that does asks', () => {
+  const scripts = () => ({ 'test:e2e': 'playwright test', test: 'playwright test', 'e2e:open': 'node open.mjs' });
+  const ask = (line) => runReason(line, '/p', scripts);
+  for (const [passes, asks] of [
+    ['npx playwright test --list --project web', 'npx playwright test --list --ui'],
+    ['npx playwright test --help', 'npx playwright test -- --help'],
+    ['npm run test:e2e -- --list', 'npm run test:e2e -- --project web'],
+    ['yarn test:e2e --list', 'npm run e2e:open -- --list'],
+    ['npm test -- --list', 'npm test'],
+    ['npx eas-cli@latest --version', 'npx eas-cli@latest update'],
+    ['eas build:list --limit 1', 'eas build -p ios'],
+    ['eas env:exec production "ls"', 'eas env:exec production "npx eas-cli build"'],
+    ['xcodebuild -version', 'xcodebuild'],
+    ['xcrun xcodebuild -list', 'xcrun xcodebuild -scheme A'],
+    ['fastlane lanes', 'fastlane beta'],
+    ['./gradlew assembleRelease --dry-run', './gradlew :app:assembleRelease'],
+    ['pod install --help', 'pod install'],
+    ['npx expo install --check', 'npx expo install --fix'],
+    ['maestro --udid A1 hierarchy', 'maestro --udid A1 test flows'],
+    ['maestro check-syntax a.yaml', 'maestro cloud flows'],
+    ['npm uninstall zod --dry-run', 'npm uninstall zod'],
+    ['npm --prefix functions install', 'npm --prefix functions install zod'],
+    ['npm publish --dry-run', 'npm publish'],
+    ['npm audit', 'npm audit fix'],
+    ['npm run lint -- rm', 'npm -w app rm zod'],
+    ['yarn workspace app why zod', 'yarn workspace app add zod'],
+    ['npm ls zod', 'npm dedupe'],
+    ['firebase deploy --help', 'firebase deploy'],
+    ["bash -c 'eas whoami'", "bash -c 'eas submit'"],
+    ['rg -n "eas build|npm publish" docs', 'rg x docs && eas build'],
+    ['xcrun simctl bootstatus A1', 'xcrun simctl bootstatus A1 -b'],
+    ['xcrun simctl help boot', 'xcrun simctl --set /tmp/s boot A1'],
+    ['open -a Safari http://localhost:8081', 'open -b com.apple.iphonesimulator'],
+    ['npx expo start', 'npx expo start --ios'],
+    ['emulator -list-avds', 'emulator @Pixel_8'],
+    ['node -e "console.log(1)"', "node -e \"execSync('xcrun simctl boot A1')\""],
+    ["node x.mjs <<'EOF'\nsimctl boot\nEOF", "python3 - <<'EOF'\nrun(['xcrun', 'simctl', 'boot', 'A1'])\nEOF"],
+    ["ssh mac 'xcrun simctl boot A1'", `osascript -e 'tell application "Simulator" to activate'`],
+  ]) {
+    assert.equal(ask(passes), undefined, passes);
+    assert.ok(ask(asks), asks);
+  }
+  assert.match(runReason('npm i zod && eas build', '/p', scripts, 'Ship it'), /^hecpack: `eas build` is an app build.* The agent describes it as "Ship it"\. Allow/, 'what only the user starts before a dependency change');
+  assert.match(runReason(`eas build --message "${'x'.repeat(300)}\ny"`, '/p'), /^hecpack: `[^\n`]{159}…` is/);
+  const simulator = 'mcp__Claude_Code_iOS_Simulator__control';
+  assert.match(toolReason(simulator, { action: 'attach', device: 'F8' }), /"attach" of F8 is a simulator/);
+  assert.equal(toolReason(simulator, { action: 'screenshot' }), undefined);
 });
 
 test('deploys, publishes and migrations of a hosted service ask, also through a package script', () => {
@@ -91,6 +166,9 @@ test('a manifest edit asks, except a version bump of the package itself', () => 
   assert.equal(edit('"1.0.0"', '"1.0.1"'), undefined, 'a version bump');
   assert.match(edit('"x": "1"', '"x": "2"'), /manifest/);
   assert.ok(versionOnly(pkg, pkg.replace('1.0.0', '1.1.0')));
+  assert.ok(versionOnly('{"expo":{"version":"1","name":"a"}}', '{"expo":{"name":"a","version":"2"}}', 'app.json'), 'in any order');
+  assert.ok(!versionOnly('{"expo":{"version":"1"}}', '{"expo":{"version":"2","slug":"b"}}', 'app.json'));
+  assert.ok(!versionOnly(pkg, pkg.replace('"a"', '"b"')));
   assert.match(manifestReason(root, 'Write', { file_path: join(root, 'package-lock.json'), content: '{}' }), /lockfile/);
   mkdirSync(join(root, 'ios'), { recursive: true });
   assert.match(manifestReason(root, 'Write', { file_path: join(root, 'ios/App/Info.plist'), content: '' }), /native project/);
@@ -141,8 +219,19 @@ test('the reviewing agents write nothing in the project but their own output', (
     assert.equal(readOnlyReason(root, agent, 'Write', { file_path: join(root, 'tmp/design/cart/spec.md') }), undefined, agent);
     assert.match(readOnlyReason(root, agent, 'Write', { file_path: join(root, 'src/Cart.tsx') }), /except tmp\/design/, agent);
   }
+  const report = (path) => readOnlyReason(root, 'hecpack:slice-reviewer', 'Write', { file_path: join(root, path) });
+  assert.equal(report('tmp/handoff/slice-cart/review-1.md'), undefined, 'a slice review keeps its report in the run folder');
+  for (const path of ['tmp/handoff/cart.md', 'tmp/handoff/slice-cart.md', 'src/a.ts']) assert.match(report(path), /except tmp\/handoff\/slice-\*\//, path);
+  assert.deepEqual(bashWrites('cd /tmp && echo x > a.txt', root), ['/tmp/a.txt'], 'from the folder the line moved to');
+  assert.equal(readOnlyReason(root, 'hecpack:reviewer', 'Bash', { command: "rg 'a > b' src; cat <<'EOF'\nrm -rf src > x\nEOF" }), undefined, 'text that names a write');
   assert.equal(readOnlyReason(root, 'hecpack:builder', 'Bash', { command: 'echo x > a.txt' }), undefined, 'the builder writes');
   assert.equal(hook(root, { tool_name: 'Bash', agent_type: 'hecpack:slice-reviewer', tool_input: { command: 'rm src/a.ts' } }).permissionDecision, 'deny');
+});
+
+test('a guard that fails lets the call through and says so, only where hecpack is set up', () => {
+  const run = (root, input) => execFileSync('node', [join(PLUGIN, 'scripts/hooks/guard.mjs')], { input, env: { ...process.env, CLAUDE_PROJECT_DIR: root } }).toString();
+  assert.match(JSON.parse(run(project(), 'not json')).systemMessage, /^hecpack guard hook failed \(.+\): this call was not checked\.$/);
+  assert.equal(run(scratch(), 'not json'), '');
 });
 
 test('a subagent hears its real context at its checkpoints, once each', () => {
@@ -153,7 +242,7 @@ test('a subagent hears its real context at its checkpoints, once each', () => {
   assert.equal(agentReminder({ agent: 'hecpack:builder', context: 190000, reminded: state.reminded }).text, undefined, 'once');
   state = agentReminder({ agent: 'hecpack:builder', context: 305000, reminded: state.reminded });
   assert.match(state.text, /PARTIAL/);
-  assert.match(agentReminder({ agent: 'hecpack:reviewer', context: 310000 }).text, /not reached/);
+  assert.match(agentReminder({ agent: 'hecpack:reviewer', context: 310000 }).text, /every finding made so far.*«Not reached:» line naming only what you had not begun/);
   assert.match(agentReminder({ agent: 'hecpack:thinker', context: 310000 }).text, /Stuck/);
   assert.equal(agentReminder({ agent: 'hecpack:checker', context: 310000 }).text, undefined);
   assert.match(agentReminder({ agent: 'hecpack:builder', context: 110000, thresholds: { builderSplit: 100000 } }).text, /SPLIT/, 'thresholds from the config');

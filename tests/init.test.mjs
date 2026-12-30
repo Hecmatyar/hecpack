@@ -1,16 +1,17 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { init, parseArgs, summary } from '../scripts/init.mjs';
 import { run as patterns } from '../scripts/patterns.mjs';
 import { scan } from '../scripts/scan.mjs';
 import { runAdopt } from '../scripts/arch.mjs';
+import { contextTree } from '../scripts/lib/context-tree.mjs';
 import { markSections, recommendLevel, stampJson } from '../scripts/lib/plan.mjs';
 import { drift } from '../scripts/lib/setup.mjs';
 import { detect } from '../scripts/lib/detect.mjs';
-import { catalog, claudeHome, FIXTURES, scratch } from './helpers.mjs';
+import { catalog, claudeHome, FIXTURES, PLUGIN, scratch } from './helpers.mjs';
 
 const copy = (fixture) => {
   const project = scratch();
@@ -86,7 +87,7 @@ test('project rule files go into the context map and the config; a missing one i
   assert.ok(map.types.code.includes('.claude/hecpack/rules/naming.md'));
   assert.ok(map.agents['hecpack:builder'].includes('.claude/hecpack/rules/naming.md') && map.agents['hecpack:reviewer'].includes('.claude/hecpack/rules/naming.md'));
   assert.match(readFileSync(join(project, '.claude/hecpack/stack.md'), 'utf8'), /## Project rules\n<!-- .* -->\n\n.*\n\n- `\.claude\/hecpack\/rules\/naming\.md`/);
-  assert.equal(result.files.length, 10);
+  assert.equal(result.files.length, 9);
   assert.throws(() => init({ project, claudeHome: claudeHome(), rules: ['docs/none.md'], modules: [], write: true }), /rule file not found: docs\/none\.md/);
   assert.throws(() => init({ project, claudeHome: claudeHome(), rules: [], modules: ['format'] }), /unknown module/);
 });
@@ -147,25 +148,45 @@ test('design none and the source language are recorded and not asked again', () 
   assert.equal(scan({ project, claudeHome: home }).sourceLanguage, 'de');
 });
 
-test('the backlog is written at standard and up, and its lists are kept even with --force', () => {
+test('the backlog is written at standard and up, its lists are kept even with --force, and an old improvements.md is left alone', () => {
   const project = copy('ts-vite');
   const args = { project, claudeHome: claudeHome(), level: 'standard', rules: [], modules: [], write: true, date: '2026-11-03' };
   init(args);
   const backlog = join(project, '.claude/hecpack/backlog');
-  for (const name of ['README.md', 'improvements.md', 'tech-debt.md', 'checks.md', 'plans.md']) assert.ok(existsSync(join(backlog, name)), name);
-  assert.match(readFileSync(join(backlog, 'README.md'), 'utf8'), /core\/session\.md` § Backlog/);
+  assert.deepEqual(readdirSync(backlog).sort(), ['README.md', 'checks.md', 'plans.md', 'tech-debt.md']);
+  const readme = () => readFileSync(join(backlog, 'README.md'), 'utf8');
+  assert.match(readme(), /core\/session\.md` § Backlog/);
+  assert.doesNotMatch(readme(), /improvements/);
   assert.ok(!existsSync(join(project, '.claude/settings.json')), 'hecpack never writes settings');
-  writeFileSync(join(backlog, 'improvements.md'), '# Improvements\n\n- ui · Card.tsx · split the header · shorter file · quick\n');
+  // What a version before 0.11.0 wrote and the user filled in.
+  const improvements = '# Improvements\n\n- ui · Card.tsx · split the header · shorter file · quick\n';
+  writeFileSync(join(backlog, 'improvements.md'), improvements);
+  writeFileSync(join(backlog, 'tech-debt.md'), '# Tech debt\n\n- mine\n');
   writeFileSync(join(backlog, 'README.md'), '# Backlog\n\nedited\n');
   const forced = Object.fromEntries(init({ ...args, force: true }).files.map((file) => [file.path, file.result]));
-  assert.equal(forced['.claude/hecpack/backlog/improvements.md'], 'kept');
+  assert.equal(forced['.claude/hecpack/backlog/tech-debt.md'], 'kept');
+  assert.ok(!('.claude/hecpack/backlog/improvements.md' in forced));
   assert.equal(forced['.claude/hecpack/backlog/README.md'], 'written');
-  assert.match(readFileSync(join(backlog, 'improvements.md'), 'utf8'), /split the header/);
+  assert.equal(readFileSync(join(backlog, 'improvements.md'), 'utf8'), improvements);
+  assert.match(readme(), /- `improvements\.md`: .*it only shrinks/, 'named while the file is there');
   const config = JSON.parse(readFileSync(join(project, '.claude/hecpack/config.json'), 'utf8'));
   assert.equal(config.paths.backlog, '.claude/hecpack/backlog/');
   const lite = copy('ts-vite');
   init({ ...args, project: lite, level: 'lite' });
   assert.ok(!existsSync(join(lite, '.claude/hecpack/backlog')), 'lite has no backlog');
+});
+
+test('the record a slice review keeps and the feature notes are no orphans of the context tree', () => {
+  const project = copy('ts-vite');
+  init({ project, claudeHome: claudeHome(), level: 'standard', rules: [], modules: [], write: true, date: '2026-11-03' });
+  const review = join(project, '.claude/hecpack/review');
+  assert.ok(!existsSync(review), 'the review makes it, not init');
+  mkdirSync(review);
+  for (const name of ['settled', 'held', 'history', 'stray']) writeFileSync(join(review, `${name}.md`), `# ${name}\n`);
+  mkdirSync(join(project, '.claude/hecpack/features'));
+  writeFileSync(join(project, '.claude/hecpack/features/cart.md'), '# Cart\n');
+  const tree = contextTree({ root: project, claudeHome: claudeHome(), pluginRoot: PLUGIN });
+  assert.deepEqual(tree.orphans.map((row) => row.p), ['.claude/hecpack/review/stray.md']);
 });
 
 test('scan lists the rule documents with their topics and the recommendation', () => {

@@ -64,7 +64,7 @@ test('the rules flow through the parts: nothing is lost, no heading is left with
 test('the hooks are silent in a project hecpack has not set up', () => {
   const root = scratch();
   const input = JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt: 'hi', session_id: 's', cwd: root });
-  for (const script of ['context.mjs', 'agent-model.mjs', 'handoff.mjs', 'context-size.mjs', 'designer-report.mjs', 'guard.mjs', 'agent-context.mjs', 'format.mjs', 'queue.mjs', 'claims.mjs']) {
+  for (const script of ['context.mjs', 'agent-model.mjs', 'handoff.mjs', 'context-size.mjs', 'designer-report.mjs', 'guard.mjs', 'agent-context.mjs', 'format.mjs', 'queue.mjs', 'claims.mjs', 'pane-state.mjs']) {
     const out = execFileSync('node', [join(PLUGIN, 'scripts/hooks', script), '--part', '1'], { input, env: { ...process.env, CLAUDE_PROJECT_DIR: root } });
     assert.equal(out.toString(), '', script);
   }
@@ -271,20 +271,22 @@ test('the context-size reminder fires once past freshSession and re-arms after a
 test('a coordinating session hears at coordinatorClear, also on a wake, and once more past freshSession', () => {
   const coordinator = () => true;
   assert.equal(contextReminder({ context: 190000 }).text, undefined, 'not a session that started nothing');
-  const first = contextReminder({ context: 190000, coordinator, wake: true });
+  const first = contextReminder({ context: 190000, coordinator, event: 'wake' });
   assert.match(first.text, /past ~184k.*started agents[\s\S]*ask the user whether to clear/);
   assert.equal(contextReminder({ context: 200000, coordinator, reminded: first.reminded }).text, undefined, 'once');
   const last = contextReminder({ context: 240000, coordinator, reminded: first.reminded });
   assert.match(last.text, /past ~231k[\s\S]*last reminder/);
   assert.equal(contextReminder({ context: 250000, coordinator, reminded: last.reminded }).text, undefined);
-  assert.equal(contextReminder({ context: 240000, wake: true }).text, undefined, 'the fresh session waits for the user\'s prompt');
+  assert.equal(contextReminder({ context: 240000, event: 'wake' }).text, undefined, 'the fresh session waits for the user\'s prompt');
+  assert.equal(contextReminder({ context: 190000, coordinator, event: 'batch' }).text, undefined, 'its own work: only the last one');
+  assert.match(contextReminder({ context: 240000, coordinator, event: 'batch' }).text, /last reminder/);
 
   const path = join(scratch(), 't.jsonl');
   const started = (name, input = {}, extra = {}) => {
     writeFileSync(path, `${JSON.stringify({ type: 'user', message: { content: 'use "Agent" and claude --bg' } })}\n${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name, input }] }, ...extra })}\n{"type":"assis`);
     return startedOthers(path);
   };
-  for (const [name, input] of [['Agent'], ['mcp__app__start_session'], ['Bash', { command: 'claude --bg "Read x.md and do it"' }]]) assert.equal(started(name, input), true, name);
+  for (const [name, input] of [['Agent'], ['mcp__app__start_session'], ['Bash', { command: 'claude --bg "Read x.md and do it"' }], ['Bash', { command: 'node "/p/scripts/delegate.mjs" send --role builder' }]]) assert.equal(started(name, input), true, name);
   assert.equal(started('Bash', { command: 'echo --bg' }), false);
   assert.equal(started('Agent', {}, { isSidechain: true }), false, 'a subagent\'s own call');
 });
@@ -323,6 +325,35 @@ test('the context-size hook: on above lite, by the transcript\'s model and conte
   assert.match(run(config, { session: 's4' }), /builderFollowUp/);
 });
 
+test('a coordinator hears on its own tool batches; any other session is not read there', () => {
+  const root = scratch();
+  const transcript = join(root, 't.jsonl');
+  const at = (tokens) => writeFileSync(transcript, JSON.stringify({ type: 'assistant', message: { model: 'claude-opus-5-6', usage: { input_tokens: tokens } } }));
+  mkdirSync(join(root, '.claude/hecpack'), { recursive: true });
+  writeFileSync(join(root, '.claude/hecpack/config.json'), JSON.stringify({ level: 'standard', thresholds: { coordinatorClear: 180000, freshSession: 230000, window: 400000 } }));
+  const batch = (command, input = {}) => {
+    const { HECPACK_ROLE: _role, ...env } = process.env;
+    const out = execFileSync('node', [join(PLUGIN, 'scripts/hooks/agent-context.mjs')], {
+      input: JSON.stringify({ hook_event_name: 'PostToolBatch', session_id: 's1', transcript_path: transcript, cwd: root, tool_calls: [{ tool_name: 'Bash', tool_input: { command } }], ...input }),
+      env: { ...env, CLAUDE_PROJECT_DIR: root, CLAUDE_PLUGIN_DATA: join(root, 'data') },
+    }).toString();
+    return out ? JSON.parse(out).hookSpecificOutput : undefined;
+  };
+  at(240000);
+  assert.equal(batch('npm test'), undefined, 'started nothing');
+  at(100000);
+  assert.equal(batch('node "/p/scripts/delegate.mjs" send --role builder --task a --brief b.md'), undefined);
+  at(190000);
+  assert.equal(batch('npm test'), undefined, 'its own work below the last threshold');
+  assert.equal(batch('ls', { agent_id: 'a1' }), undefined, 'a subagent of it');
+  assert.match(batch('node "/p/scripts/delegate.mjs" result --pane w1:p2').additionalContext, /past ~180k/, 'a pane reported');
+  at(235000);
+  const last = batch('npm test');
+  assert.equal(last.hookEventName, 'PostToolBatch');
+  assert.match(last.additionalContext, /last reminder/);
+  assert.equal(batch('npm test'), undefined, 'once');
+});
+
 test('hooks.json registers the context hook once per part, and the designer check for the designer only', () => {
   const hooks = JSON.parse(readFileSync(join(PLUGIN, 'hooks/hooks.json'), 'utf8')).hooks;
   const commands = (event, matcher) => hooks[event].filter((group) => group.matcher === matcher).flatMap((group) => group.hooks.map((hook) => hook.command));
@@ -336,6 +367,7 @@ test('hooks.json registers the context hook once per part, and the designer chec
   for (const [event, matcher, file, timeout] of [
     ['PreToolUse', 'Bash', 'queue', 600], ['PostToolUse', 'Bash', 'queue', 20], ['PostToolUseFailure', 'Bash', 'queue', 20],
     ['PreToolUse', 'Edit|Write|MultiEdit|NotebookEdit', 'claims', 20], ['SessionEnd', undefined, 'claims', 10],
+    ['PermissionRequest', undefined, 'pane-state', 10], ['PreToolUse', 'Bash|Edit|Write|MultiEdit|NotebookEdit|mcp__Claude_Code_iOS_Simulator__control', 'guard', 10],
   ]) {
     const hook = hooks[event].filter((group) => group.matcher === matcher).flatMap((group) => group.hooks).find((item) => item.command.includes(`scripts/hooks/${file}.mjs`));
     assert.equal(hook?.timeout, timeout, `${event} ${file}`);

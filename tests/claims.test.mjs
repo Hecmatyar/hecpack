@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -75,6 +76,21 @@ test('a claim refuses the other sessions, edits and claims, until its release', 
   assert.equal(cli(root, 's1', 'release', 'src/cart').status, 1);
   assert.equal(cli(root, 's1', 'release', '--all').status, 0);
   assert.equal(cli(root, 's1', 'list').text, 'no claims\n');
+});
+
+test('a claim can wait for the holder to release it', async () => {
+  const root = project();
+  cli(root, 's1', 'claim', 'src', '--note', 'first');
+  assert.equal(cli(root, 's2', 'claim', 'src', '--note', 'x', '--wait', 'soon').status, 2);
+  assert.match(cli(root, 's2', 'claim', 'src', '--note', 'x', '--wait', '0.001').text, /held: src: .*first/, 'the time ran out');
+  const child = spawn('node', [join(PLUGIN, 'scripts/claims.mjs'), 'claim', 'src', '--note', 'second', '--wait', '1'], { cwd: root, env: { ...process.env, CLAUDE_CODE_SESSION_ID: 's2' } });
+  let text = '';
+  child.stdout.on('data', (chunk) => (text += chunk));
+  setTimeout(() => cli(root, 's1', 'release', '--all'), 500);
+  const [code] = await once(child, 'close');
+  assert.equal(code, 0);
+  assert.match(text, /^claimed src after its holder released it: read these files again/);
+  assert.deepEqual(listClaims(root).map((item) => item.session), ['s2']);
 });
 
 test('the claims of a session that ended block nobody', (t) => {

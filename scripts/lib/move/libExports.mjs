@@ -1,5 +1,6 @@
 // What each package's entry file exports before the move, for alias rewrites.
 
+import { factsOf } from '../arch/facts.mjs';
 import { SCRIPT_FILE } from '../layout.mjs';
 import { importedName } from './declarations.mjs';
 import { RELATIVE, pointsAt } from './plan.mjs';
@@ -39,6 +40,17 @@ const lineNames = (tree, source, layout, node, file) => {
   // export * as ns: its names are not followed.
   if (!ts.isNamedExports(clause)) return new Map();
   return new Map(clause.elements.map((element) => [element.name.text, importedName(element)]));
+};
+
+// The names of a module that exist at runtime, through its relative `export *` lines.
+export const runtimeNames = (tree, source, layout, file, seen = new Set()) => {
+  if (!file || !SCRIPT_FILE.test(file) || !tree.fileSet.has(file) || seen.has(file)) return new Set();
+  seen.add(file);
+  const { exports, stars } = factsOf(source(file));
+  return new Set([
+    ...exports.filter((item) => !item.type).map((item) => item.name),
+    ...stars.flatMap((specifier) => [...runtimeNames(tree, source, layout, resolveImport(tree.fileSet, file, specifier, layout.platforms), seen)]),
+  ]);
 };
 
 // Names a module exports, through its relative `export *` lines.

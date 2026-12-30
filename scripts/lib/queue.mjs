@@ -1,7 +1,8 @@
 // The heavy-command queue of parallel sessions in one working tree (`modules.queue` in the config): one command at
 // a time in each lane. A hook takes a lease for a Bash call (its tool_use_id) before it runs and frees it after.
 // State: tmp/hecpack/queue.json (lib/claims.mjs), { leases: [{ id, session, agent, lanes, label, since, limit,
-// owner, run }], waiters: [the same with `process`] }, waiters in arrival order; owner is the session's process.
+// owner, run }], waiters: [the same with `process`, and `until` once its wait ran out] }, waiters in arrival order;
+// owner is the session's process.
 // Nothing tells a hook that a call was denied or interrupted, so a lease lives by its command: once the shell that
 // runs the line is seen under the session's process (`run`), until it ends; before that for START_MS, which a
 // permission prompt may outlast (the lane then goes to whoever waits for it). A command moved to the background
@@ -11,7 +12,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { calls, runKind } from '../hooks/guard.mjs';
+import { runKind } from '../hooks/guard.mjs';
+import { calls, everyCall, PACKAGE_MANAGERS } from '../hooks/shell.mjs';
 import { age, identity, inProject, isAlive, processes, readState, sessionProcess, withState } from './claims.mjs';
 import { detectE2E, kindsOf, readJson } from './detect.mjs';
 import { parseStack, quote, STACK } from './validate.mjs';
@@ -21,6 +23,7 @@ const NO_LANE = 'none';
 const START_MS = 60 * 1000;
 const BASH_TIMEOUT_MS = 120 * 1000;
 const POLL_MS = 1000;
+const KEPT_MS = 60 * 1000;
 const NAME = 'queue';
 const empty = () => ({ leases: [], waiters: [] });
 
@@ -31,7 +34,6 @@ const WEB_BUILD = /^(?:vite build|next build|nuxt build|astro build|webpack|roll
 // A call that only prints, or that stays up: it would hold its lane for good.
 const NOT_A_RUN = /^--(?:help|version|list|listTests|watch|watchAll|plan|dry-run)$/;
 const FOLDER_FLAGS = new Set(['-C', '--cwd', '--prefix', '--dir']);
-const PACKAGE_MANAGERS = new Set(['npm', 'pnpm', 'yarn', 'bun']);
 
 const rowsOf = (modules) => {
   if (!Array.isArray(modules?.queueLanes)) return [];
@@ -91,11 +93,12 @@ const runsIn = ({ args, cwd }) => {
   return at >= 0 && args[at + 1] ? resolve(cwd, args[at + 1]) : cwd;
 };
 
-// The lanes a Bash line needs, in the lanes' order; [] for a light one and for what runs outside the root.
-export const lanesOf = (root, line, cwd, modules = {}) => {
+// The lane of one call of a line, by the project's own commands and the config's rows; undefined for a light one and for
+// what runs outside the root.
+const laneReader = (root, modules) => {
   const rows = rowsOf(modules);
   let known;
-  const laneOf = (call) => {
+  return (call) => {
     if (inProject(root, runsIn(call)) === undefined || call.args.some((arg) => NOT_A_RUN.test(arg))) return undefined;
     const text = textOf(call);
     const texts = [call.words.join(' '), text, ...bodies(root, call)];
@@ -105,9 +108,39 @@ export const lanesOf = (root, line, cwd, modules = {}) => {
     known ??= projectCommands(root);
     return known.find((item) => text === item.text || text.startsWith(`${item.text} `))?.lane ?? laneOfKind(root, call);
   };
-  const lanes = new Set(calls(line, cwd).map(laneOf));
+};
+
+// The lanes a Bash line needs, in the lanes' order; [] for a light one.
+export const lanesOf = (root, line, cwd, modules = {}) => {
+  const lanes = new Set(calls(line, cwd).map(laneReader(root, modules)));
   return laneOrder(modules).filter((lane) => lanes.has(lane));
 };
+
+// ── Lines the queue refuses ─────────────────────────────────────────────────────────────────────────────────
+
+// The output file of a command the Bash tool moved to the background, and the queue's own state.
+const TASK_OUTPUT = /(^|\/)tasks\/[^/]*\.output$/;
+const QUEUE_STATE = /(^|\/)tmp\/hecpack\/queue\.json$/;
+const watchesJob = ({ program, words, args }, outputs) =>
+  ['ps', 'pgrep'].includes(program) ||
+  (program === 'kill' && args.includes('-0')) ||
+  words.some((word, at) => TASK_OUTPUT.test(word) || QUEUE_STATE.test(word) || outputs.has(word) || (/(^|\/)queue\.mjs$/.test(word) && words[at + 1] === 'status'));
+
+// Whether a line polls: a loop of it sleeps and looks again at a job that runs elsewhere (its output, its process, the
+// queue) or runs a heavy command again. One look after a sleep, and a loop that waits for a server or a file, do not.
+export const polls = (root, line, cwd, modules = {}) => {
+  const looped = everyCall(line, cwd).filter((call) => call.loop);
+  if (!looped.some((call) => call.program === 'sleep')) return false;
+  const outputs = new Set([...line.matchAll(/\b(\w+)=["']?[^\s"';]*\/tasks\/[^\s"';/]*\.output\b/g)].flatMap(([, name]) => [`$${name}`, `\${${name}}`]));
+  const laneOf = laneReader(root, modules);
+  return looped.some((call) => watchesJob(call, outputs) || (call.program && laneOf(call)));
+};
+
+const SKIPS_CACHE = { __proto__: null, nx: /^--skip(-nx-c|NxC)ache(=(?!false$).*)?$/, turbo: /^--force(=(?!false$).*)?$/ };
+
+// Whether a line throws a task runner's cache away and says no reason (`# why: …` on the line): the cache returns what
+// did not change at once, so the flag only holds the lane longer.
+export const skipsCache = (line, cwd) => !/#\s*why:\s*\S/.test(line) && calls(line, cwd).some(({ program, args }) => args.some((arg) => SKIPS_CACHE[program]?.test(arg)));
 
 // ── Leases ──────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -137,7 +170,8 @@ const holds = (lease, table, now) => {
   return Boolean(lease.run) || now - lease.since < START_MS;
 };
 
-const waits = (waiter, table) => !table || !waiter.process || isAlive(table, waiter.process);
+// Whether a waiter still waits: its hook's process lives, or its wait ran out so lately that its turn may run it again.
+const waits = (waiter, table, now) => (waiter.until ? now < waiter.until : !table || !waiter.process || isAlive(table, waiter.process));
 
 const shares = (a, b) => a.lanes.some((lane) => b.lanes.includes(lane));
 const sameTurn = (a, b) => a.session === b.session && a.agent === b.agent;
@@ -147,9 +181,11 @@ const sameTurn = (a, b) => a.session === b.session && a.agent === b.agent;
 export const request = (root, ask, { order = LANES, table = processes(), now = Date.now() } = {}) =>
   withState(root, NAME, empty(), (state) => {
     state.leases = state.leases.filter((lease) => holds(lease, table, now));
-    state.waiters = state.waiters.filter((waiter) => waits(waiter, table));
+    state.waiters = state.waiters.filter((waiter) => waits(waiter, table, now));
+    // Its own place in line, or the one the same command of this turn kept when its wait ran out.
+    const isOwn = (waiter) => waiter.id === ask.id || Boolean(waiter.until && sameTurn(waiter, ask) && waiter.needle === ask.needle);
     const drop = () => {
-      state.waiters = state.waiters.filter((waiter) => waiter.id !== ask.id);
+      state.waiters = state.waiters.filter((waiter) => !isOwn(waiter));
     };
     const own = state.leases.filter((lease) => sameTurn(lease, ask) && (lease.run || !table));
     const later = own.find((lease) => ask.lanes.some((lane) => !lease.lanes.includes(lane) && lease.lanes.some((held) => order.indexOf(held) > order.indexOf(lane))));
@@ -157,11 +193,12 @@ export const request = (root, ask, { order = LANES, table = processes(), now = D
       drop();
       return { status: 'refused', by: [later] };
     }
-    const place = state.waiters.findIndex((waiter) => waiter.id === ask.id);
+    const place = state.waiters.findIndex(isOwn);
     const ahead = place < 0 ? state.waiters : state.waiters.slice(0, place);
     const by = [...state.leases, ...ahead].filter((item) => shares(item, ask));
     if (by.length) {
       if (place < 0) state.waiters.push({ ...ask, since: now });
+      else if (state.waiters[place].id !== ask.id) state.waiters[place] = { ...ask, since: state.waiters[place].since };
       return { status: 'waiting', by };
     }
     drop();
@@ -170,9 +207,10 @@ export const request = (root, ask, { order = LANES, table = processes(), now = D
     return { status: 'granted' };
   });
 
-const leave = (root, id) =>
+// Keeps the place of a call whose wait ran out for KEPT_MS, so running the command again goes on waiting there.
+const keepPlace = (root, id, now = Date.now()) =>
   withState(root, NAME, empty(), (state) => {
-    state.waiters = state.waiters.filter((waiter) => waiter.id !== id);
+    for (const waiter of state.waiters) if (waiter.id === id) Object.assign(waiter, { until: now + KEPT_MS });
   });
 
 // Waits for the lanes up to `waitMs`: the last answer of `request`, 'waiting' when the time ran out.
@@ -189,7 +227,7 @@ export const acquire = async (root, { id, session, agent = '', lanes, command, l
   for (let answer = request(root, ask, { order, table }); ; answer = request(root, ask, { order })) {
     if (answer.status !== 'waiting') return answer;
     if (Date.now() >= deadline) {
-      leave(root, id);
+      keepPlace(root, id);
       return answer;
     }
     await delay(Math.min(pollMs, Math.max(0, deadline - Date.now())));
@@ -217,6 +255,6 @@ export const status = (root, order = LANES, now = Date.now()) => {
   const { leases, waiters } = readState(root, NAME, empty());
   const table = leases.length || waiters.length ? processes() : undefined;
   const live = leases.filter((lease) => holds(lease, table, now));
-  const waiting = waiters.filter((waiter) => waits(waiter, table));
+  const waiting = waiters.filter((waiter) => waits(waiter, table, now));
   return order.map((lane) => ({ lane, held: live.filter((item) => item.lanes.includes(lane)), waiting: waiting.filter((item) => item.lanes.includes(lane)) }));
 };

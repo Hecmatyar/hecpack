@@ -8,6 +8,8 @@
 //                                                 named; exit 1 when an error is left
 //   node arch.mjs --check --changed [<path> …]    of git's uncommitted files (under the paths given)
 //   node arch.mjs --check --diff <range> [<path> …]   of a git range's files: main, a..b, a...b
+//   node arch.mjs --check --fast <file> …         only the rules a file answers by itself, its imports and its folder,
+//                                                 while editing; goes with --changed and --diff too
 //   node arch.mjs --adopt                         loads .claude/hecpack/architecture.md with the code rules
 //                                                 through the context map
 //
@@ -24,7 +26,9 @@ import { audit } from './lib/arch/audit.mjs';
 import { createFacts } from './lib/arch/cache.mjs';
 import { readChanges } from './lib/arch/changes.mjs';
 import { buildGraph } from './lib/arch/graph.mjs';
-import { check, inferRules, proposeLimits, readRules, SEVERITY } from './lib/arch/rules.mjs';
+import { factsOf } from './lib/arch/facts.mjs';
+import { check, fileTier, inferRules, proposeLimits, readRules, SEVERITY } from './lib/arch/rules.mjs';
+import { hasContracts } from './lib/arch/moduleContract.mjs';
 import { createProjectChecks } from './lib/arch/project.mjs';
 import { signals } from './lib/arch/signals.mjs';
 import { CODE_FILE, createSources } from './lib/code/source.mjs';
@@ -37,6 +41,8 @@ import { jsonEdited, stampJson } from './lib/plan.mjs';
 
 export const ARCHITECTURE = '.claude/hecpack/architecture.md';
 const CHECK_LIMIT = 40;
+// Before any rules are accepted the contracts of the feature notes are held all the same.
+const ONLY_CONTRACTS = Object.fromEntries(Object.keys(SEVERITY).map((rule) => [rule, rule === 'module-contract']));
 
 const workTree = (cwd) => {
   try {
@@ -54,6 +60,7 @@ export const parseOptions = (argv, workingDir = process.cwd()) => {
       check: { type: 'boolean', default: false },
       changed: { type: 'boolean', default: false },
       diff: { type: 'string' },
+      fast: { type: 'boolean', default: false },
       adopt: { type: 'boolean', default: false },
       project: { type: 'string' },
       out: { type: 'string' },
@@ -61,11 +68,14 @@ export const parseOptions = (argv, workingDir = process.cwd()) => {
   });
   if (values.changed && values.diff !== undefined) throw new Error('give either --changed or --diff');
   if ((values.changed || values.diff !== undefined) && !values.check) throw new Error('--changed and --diff go with --check');
+  if (values.fast && !(values.check && (positionals.length || values.changed || values.diff !== undefined))) {
+    throw new Error('--fast goes with --check and the files to check, or --changed or --diff');
+  }
   const cwd = realpathSync(workingDir);
   const root = realpathSync(resolve(cwd, values.project ?? workTree(cwd) ?? cwd));
   const paths = positionals.map((path) => relative(root, resolve(cwd, path)).split('\\').join('/'));
   const range = values.changed ? 'HEAD' : values.diff;
-  return { root, mode: values.adopt ? 'adopt' : values.check ? 'check' : 'audit', paths, range, out: values.out && resolve(cwd, values.out) };
+  return { root, mode: values.adopt ? 'adopt' : values.check ? 'check' : 'audit', paths, range, fast: values.fast, out: values.out && resolve(cwd, values.out) };
 };
 
 const hasCode = (tree) => tree.files.some((path) => CODE_FILE.test(path));
@@ -83,6 +93,20 @@ const load = (base, out) => {
   const { facts, save, parsed } = createFacts({ root, source, dir: out });
   const graph = buildGraph({ root, layout, tree, source, imports: (path) => facts(path).imports });
   return { ...base, graph, facts, save, parsed };
+};
+
+// The file tier reads the named files and what they lead to; the kept facts stay as they are, since a save writes
+// only what a run read.
+const loadFiles = (base, paths) => {
+  const { root, layout, tree } = base;
+  const source = createSources(root);
+  const kept = new Map();
+  const facts = (path) => {
+    if (!kept.has(path)) kept.set(path, factsOf(source(path)));
+    return kept.get(path);
+  };
+  const graph = buildGraph({ root, layout, tree, source, imports: (path) => facts(path).imports, only: new Set(paths) });
+  return { ...base, graph, facts, save: () => {}, parsed: () => kept.size };
 };
 
 // The architecture docs the project already keeps, for the model to read before judging.
@@ -122,10 +146,11 @@ export const runAudit = (root, { out } = {}) => {
 
 // → { exitCode, lines, parsed }: one line per break, errors first; parsed counts the files read anew. range: the
 // files git shows as changed since it, under paths when given; else paths, or the whole project. Without a
-// TypeScript to parse with only the translations and the docs are checked, and a line says so.
-export const runCheck = (root, paths, { range, out } = {}) => {
-  const accepted = readRules(root);
-  if (!accepted) return { exitCode: 0, lines: [`arch: no rules yet (${ARCHITECTURE}); /hecpack:arch proposes them`] };
+// TypeScript to parse with only the translations and the docs are checked, and a line says so. fast: the file tier.
+// Without accepted rules only module-contract runs, on the layers the folder names give, where a note holds a contract.
+export const runCheck = (root, paths, { range, out, fast = false } = {}) => {
+  const written = readRules(root);
+  if (!written && (fast || !hasContracts(root))) return { exitCode: 0, lines: [`arch: no rules yet (${ARCHITECTURE}); /hecpack:arch proposes them`] };
   const changes = readChanges(root, { range, paths });
   if (range && !changes) throw new Error('--changed and --diff need a git work tree; name the files instead');
   const base = open(root);
@@ -134,9 +159,11 @@ export const runCheck = (root, paths, { range, out } = {}) => {
   const gone = touched ? [...new Set([...paths, ...(changes?.net.keys() ?? [])])].filter((path) => !existsSync(join(root, path))) : [];
   if (touched && !touched.length && !gone.length) return { exitCode: 0, lines: ['arch: no changed code files'] };
   const code = hasCode(base.tree);
-  const project = code && (ts ?? loadTypeScript(root)) ? load(base, out) : null;
+  const project = code && (ts ?? loadTypeScript(root)) ? (fast ? loadFiles(base, touched) : load(base, out)) : null;
+  if (!written && !project) return { exitCode: 0, lines: [`arch: the contracts of the feature notes were not checked: ${code ? TYPESCRIPT_MISSING : NO_CODE}`] };
+  const accepted = !written ? { ...inferRules(base.layout, base.tree, project.graph), rules: ONLY_CONTRACTS } : fast ? fileTier(written) : written;
   const found = [
-    ...(project ? [...check(project.graph, accepted, { paths: touched }), ...signals({ ...project, rules: accepted, paths: touched, changes, growth: !!range })] : []),
+    ...(project && written ? [...check(project.graph, accepted, { paths: touched }), ...signals({ ...project, rules: accepted, paths: touched, changes, growth: !!range })] : []),
     ...checks.run({ ...project, rules: accepted, paths: touched, gone }),
   ].sort(
     (a, b) => (SEVERITY[a.rule] === SEVERITY[b.rule] ? 0 : SEVERITY[a.rule] === 'error' ? -1 : 1),
@@ -149,7 +176,9 @@ export const runCheck = (root, paths, { range, out } = {}) => {
   if (found.length > CHECK_LIMIT) lines.push(`… and ${found.length - CHECK_LIMIT} more`);
   lines.push(`arch: ${errors} errors, ${found.length - errors} warnings, ${touched ? `${touched.length} files checked` : project ? `${project.graph.nodes.size} files` : 'the whole project'}`);
   if (!code) lines.push(`arch: ${NO_CODE}`);
-  else if (!project) lines.push(`arch: only locale-parity and doc-paths ran; the other rules: ${TYPESCRIPT_MISSING}`);
+  else if (!project) lines.push(`arch: only locale-parity${fast ? '' : ' and doc-paths'} ran; the other rules: ${TYPESCRIPT_MISSING}`);
+  if (!written) lines.push(`arch: no rules yet (${ARCHITECTURE}): only the contracts of the feature notes were checked`);
+  if (fast) lines.push('arch: --fast left out cycles, callers, unused exports, indexes and docs; the check without it holds them');
   return { exitCode: errors ? 1 : 0, lines, parsed: project?.parsed() ?? 0 };
 };
 

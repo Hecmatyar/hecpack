@@ -1,7 +1,7 @@
 ---
 name: arch
 description: A short architecture audit of a JavaScript or TypeScript project (import loops, imports against the layers, shared UI that reaches into data, tangled folders, hubs, oversized files and folders, unused files, two libraries for one job) with the 3–5 problems worth fixing and an industry fix for each, then the accepted rules in .claude/hecpack/architecture.md; and the check of the files a task changed against those rules. Use when the user runs /hecpack:arch or asks what is tangled in the architecture, and run its check yourself during validation when .claude/hecpack/architecture.md exists.
-argument-hint: "[--check <files> | --check --changed | --check --diff <range>]"
+argument-hint: "[--check [--fast] <files> | --check --changed | --check --diff <range>]"
 allowed-tools: Bash(node:*), Read, Glob, Grep, AskUserQuestion, Write
 ---
 
@@ -11,13 +11,15 @@ Two modes. The script reads the whole import graph in seconds with the project's
 
 ## Check, during a task
 
-When `.claude/hecpack/architecture.md` exists, validation includes:
+When `.claude/hecpack/architecture.md` exists, or a feature note holds a contract, validation includes:
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/scripts/arch.mjs" --check <the files the task changed> --out "${CLAUDE_PLUGIN_DATA}/arch"
 ```
 
 Instead of the files: `--changed` (git's uncommitted files) or `--diff <range>` (`main`, `a..b`, `a...b`), each with folders to narrow it. What the script reads of each file is kept in `--out` by content, so a repeated run parses only what changed.
+
+`--check --fast <files>`, while editing: only what a touched file answers by itself (its imports against the layers, its folder, its comments and literals), with no import graph; its last line names the rules it left to the full check. Never the closing check.
 
 Exit 1 means errors: a break in a file the task touched is fixed in the same task (the code rules' «neighbours» rule), or, when the user agrees it is right, gets an `allow` entry with its why in the block. Warnings never fail the check: `kit-size`, `folder-size` and `kit-markup-late` (markup far below the component's start) are split by meaning when the task is already changing that file; the signals ask a question, and a good answer is reason enough to leave one:
 
@@ -33,6 +35,7 @@ Errors beside the import rules, each only when the project has the thing:
 - `locale-parity`: the JSON or YAML translation files of a set differ in keys or placeholders, or lack a plural form their language needs; one touched file checks the whole set.
 - `doc-paths`: a path in backticks in the agent docs (CLAUDE.md files, `.claude/rules/`, `.claude/hecpack/`, what the context map lists) does not exist; in a doc the task left alone, only a path the task deleted or moved.
 - `platform-pairs`: a file and its platform variants (`.ios`, `.web` …) export different runtime names, or a variant imports itself.
+- `module-contract`: the code goes against the contract a slice review accepted in a feature note (`code.md` § One mechanism): a private name taken from outside its module, data written or listened to past its owner, a link the contract calls wrong, a name it points at that is gone. It runs without an accepted architecture too, then alone. Fix the code; a name that only moved gets its new path in the note, any other line changes on the user's word.
 
 Name the changed docs and translation files too, not only the code. The validation line of your report gives the counts.
 

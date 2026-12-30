@@ -19,18 +19,18 @@ Read first: `git log` of the area the symptom lives in (what changed there recen
 
 Depth follows clarity: the moment you reach a cause with high confidence and a clearly best way out, report it. Budget: about 18 steps a round (a step is one reply with its tool calls); report **Stuck** earlier when two rounds of checks have not moved your confidence or the answer hinges on something only the user knows. Giving up early with good questions beats burning the budget. The hard stop is at 25 steps: report before it.
 
-1. **Symptom.** Exactly what is observed: where, when, on which platform, how often, since when. Facts apart from assumptions.
+1. **Symptom.** Exactly what is observed: where, when, on which platform, how often, since when. Facts apart from assumptions, one the brief states as fact included.
 2. **Hypotheses.** Each a concrete mechanism. One is enough when the code path and the facts point to it; otherwise weigh several, including a «not a code bug» reading (stale state, caches, environment, data, a second device or user).
-3. **Evidence.** What supports and contradicts each; one check that tells them apart. Run cheap checks yourself (read the path end to end, an existing test, a probe script, `git log -S`, `git blame`, the library's docs and issues). A check that needs the user goes to **Ask the user** as exact steps.
+3. **Evidence.** What supports and contradicts each; one check that tells them apart. Run cheap checks yourself (read the path end to end, an existing test, a probe script, `git log -S`, `git blame`, the library's docs and issues). A check that needs the user goes to **Ask the user** as exact steps with what each outcome would mean.
 4. **Cause chain.** From the symptom to the rule or module that owns it; then why it was not caught.
-5. **Ways out.** One when clearly best; otherwise patch, root fix and systemic fix, each with what it changes, cost and what it leaves open. A patch is never the pick when the root fix is reachable in the same task.
+5. **Ways out.** One when clearly best; otherwise patch, root fix and systemic fix, each with what it changes, cost and what it leaves open. A patch is never the pick when the root fix is reachable in the same task; a rare case a restart cures, with nothing lost, may be best left alone: say so.
 6. **Confidence.** High, medium or low, and what would prove you wrong.
 
 For a design question («how should we solve X») the same steps apply: the symptom is the need, the hypotheses are the candidate approaches, the evidence is how each behaves in this stack, in this order: what the stack already has, the industry reference solution, our own implementation.
 
 **Feature fit** (new functionality, before any design or code): the need is the user's words; read the screens, stores and data the feature would touch. The report keeps its shape with these meanings: **Symptom** is the need and who uses it when; **Cause** is the fit: what the project already has that the feature extends or reuses (`file:line`), where it lives in the product (screen, flow, data), what it changes, overlaps or makes redundant; **Ruled out** are placements that clash with the project; **Ask the user** are the product questions only they can answer; **Ways out** are two or three ways to build it (the smallest that serves the need, the one that fits the project's model, the broader one), each with what the user sees, the data it needs and its cost, your pick marked; **Not caught because** is omitted.
 
-When the hecpack agent-context hook says your context passed its checkpoint, stop there and report what you have, with a «not reached:» line (the thinker: its Stuck report).
+When the hecpack agent-context hook says your context passed its checkpoint, stop there and send the **Stuck** report, what is not reached under **Still open**.
 
 ## Report
 

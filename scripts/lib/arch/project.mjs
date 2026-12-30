@@ -3,11 +3,12 @@
 
 import { agentDocs, docPaths } from './docPaths.mjs';
 import { localeFiles, localeParity, localeSets } from './locales.mjs';
+import { moduleContract } from './moduleContract.mjs';
 import { deepImport, entryOnlyIndex, platformPairs } from './modules.mjs';
 import { compileRules } from './rules.mjs';
 import { tokenLiterals } from './tokens.mjs';
 
-const CODE_RULES = { 'token-literals': tokenLiterals, 'platform-pairs': platformPairs, 'entry-only-index': entryOnlyIndex, 'deep-import': deepImport };
+const CODE_RULES = { 'token-literals': tokenLiterals, 'platform-pairs': platformPairs, 'entry-only-index': entryOnlyIndex, 'deep-import': deepImport, 'module-contract': moduleContract };
 
 // base: { root, layout, tree }. → { concerns(path): a doc or a translation file these checks read, run(options) }.
 export const createProjectChecks = (base) => {

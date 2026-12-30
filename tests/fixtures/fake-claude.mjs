@@ -54,9 +54,14 @@ const turn = async (prompt) => {
   if (prompt.includes('CRASH')) process.exit(1);
   await new Promise((done) => setTimeout(done, 300));
   if (prompt.includes('ASK')) {
+    const rule = '╌'.repeat(40);
+    fire('PermissionRequest', { tool_name: 'Bash', tool_input: { command: 'npm run build' } });
     fire('Notification', { notification_type: 'permission_prompt' });
-    // A refused call ends the turn with no reply and no Stop, as Escape does in Claude Code.
-    if (!(await dialog('Run npm run build?'))) return box();
+    // A refused call ends the turn with a record of its own and no Stop, as Escape does in Claude Code.
+    if (!(await dialog(` Bash command\r\n${rule}\r\n npm run build\r\n${rule}\r\n Do you want to proceed?`))) {
+      record({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user for tool use]' }] } });
+      return box();
+    }
   }
   record({ type: 'assistant', message: { id: randomUUID(), model: 'fake', content: [{ type: 'tool_use', name: 'REPL', input: {} }], usage: { input_tokens: 1000 } } });
   fire('PostToolBatch');

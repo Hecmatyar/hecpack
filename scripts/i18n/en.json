@@ -94,7 +94,7 @@
     },
     "notes": {
       "config": "level, language, thresholds, models per agent, what asks first (guards)",
-      "backlog": "improvements, tech debt, manual checks and plans, kept as you edit them",
+      "backlog": "tech debt, manual checks and plans, kept as you edit them",
       "contextMap": "which rules load for which task and agent",
       "stack": "technologies, checks, e2e, localization, design source, pins",
       "release": "what is live, environments by name, deploy order, versions",

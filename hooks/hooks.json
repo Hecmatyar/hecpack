@@ -233,7 +233,7 @@
         ]
       },
       {
-        "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit",
+        "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit|mcp__Claude_Code_iOS_Simulator__control",
         "hooks": [
           {
             "type": "command",
@@ -361,6 +361,17 @@
     "Notification": [
       {
         "matcher": "permission_prompt|elicitation_dialog",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node --no-warnings \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/pane-state.mjs\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
         "hooks": [
           {
             "type": "command",

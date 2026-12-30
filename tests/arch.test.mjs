@@ -188,6 +188,27 @@ test('the options: a range goes with --check, one range at a time', (t) => {
   assert.throws(() => parseOptions(['--check', '--changed', '--diff', 'main'], root), /either/);
 });
 
+test('--fast judges the named files by themselves, reading no other, and says what it left out', { skip }, (t) => {
+  const out = scratch();
+  const root = repo(t, { ...APP, '.claude/hecpack/architecture.md': ARCHITECTURE(JSON.stringify({ layers: [{ name: 'features', paths: ['src/features/*'], isolated: true }, { name: 'entities', paths: ['src/entities/*'] }, { name: 'shared', paths: ['src/shared/*'] }], sharedUi: ['src/shared/ui'] })) });
+  const paths = ['src/features/cart/Cart.tsx', 'src/features/cart/a.ts', 'src/shared/ui/Button.tsx', 'src/shared/ui/Big.tsx'];
+  const whole = runCheck(root, paths, { out });
+  const fast = runCheck(root, paths, { out, fast: true });
+  assert.equal(fast.exitCode, 1);
+  const perFile = whole.lines.filter((line) => /^(?:error|warn) /.test(line) && !/^(?:error cycle|warn (?:one-caller|hook-depth|stray-exports)): /.test(line));
+  assert.ok(whole.lines.some((line) => line.startsWith('error cycle: ')));
+  assert.deepEqual(fast.lines.filter((line) => /^(?:error|warn) /.test(line)), perFile);
+  for (const rule of ['sideways', 'layer-up', 'dumb-smart', 'kit-size']) assert.ok(perFile.some((line) => line.includes(` ${rule}: `)), rule);
+  assert.equal(fast.parsed, paths.length, 'no other file is parsed');
+  assert.match(fast.lines.at(-1), /^arch: --fast left out cycles/);
+  // The kept facts of the whole project survive a fast run.
+  assert.equal(runCheck(root, [], { out }).parsed, 0);
+
+  assert.equal(parseOptions(['--check', '--fast', 'src/a.ts'], root).fast, true);
+  assert.throws(() => parseOptions(['--check', '--fast'], root), /--fast goes with --check and the files/);
+  assert.throws(() => parseOptions(['--fast', 'src/a.ts'], root), /--fast goes with --check/);
+});
+
 test('a second run reads only the files whose content changed, and keeps the store out of the project', { skip }, (t) => {
   const out = scratch();
   const root = accepted(t, { 'src/a.ts': 'export const a = 1;\n', 'src/b.ts': "import { a } from './a';\n\nexport const b = a;\n" });

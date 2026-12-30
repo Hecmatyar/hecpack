@@ -9,6 +9,8 @@ import { asksOnScreen, cleanEnv, EngineError, hookState, sleep } from './engine.
 
 const PROMPT_MS = 30000;
 const SERVER_MS = 15000;
+// How long a new pane's shell may take to its prompt: herdr refuses to start an agent there until then.
+const SHELL_MS = 30000;
 const DOWN = 'server_not_running';
 
 export const herdrEngine = ({ binary }) => {
@@ -73,6 +75,16 @@ export const herdrEngine = ({ binary }) => {
 
   const screen = async (pane) => (await herdr(['pane', 'read', pane, '--source', 'visible'])).text;
 
+  const startAgent = async (args) => {
+    for (const until = Date.now() + SHELL_MS; ; await sleep(500)) {
+      try {
+        return await herdr(args);
+      } catch (error) {
+        if (error.code !== 'agent_pane_busy' || Date.now() >= until) throw error;
+      }
+    }
+  };
+
   const status = async (state) => {
     try {
       const now = (await herdr(['agent', 'get', state.pane])).agent?.agent_status ?? 'unknown';
@@ -87,7 +99,7 @@ export const herdrEngine = ({ binary }) => {
 
   return {
     name: 'herdr',
-    look: () => 'herdr',
+    look: (_root, pane) => `herdr agent attach ${pane}`,
     status,
     screen,
     open: async ({ root, title, env }) => {
@@ -109,7 +121,7 @@ export const herdrEngine = ({ binary }) => {
       const { pane, role, task, session } = state;
       const name = `${`${role}-${task}`.toLowerCase().replace(/[^a-z0-9_-]/g, '-').slice(0, 27)}-${session.slice(0, 4)}`;
       try {
-        await herdr(['agent', 'start', name, '--kind', 'claude', '--pane', pane, '--timeout', String(ms), '--', ...command.slice(1)]);
+        await startAgent(['agent', 'start', name, '--kind', 'claude', '--pane', pane, '--timeout', String(ms), '--', ...command.slice(1)]);
         return (await status(state)) === 'blocked' ? 'blocked' : 'ready';
       } catch (error) {
         if (error.code === 'agent_not_ready') return 'blocked';

@@ -76,7 +76,14 @@ const usesOf = (file, imports) => {
 const exportsOf = (file, bindings) => {
   const types = new Set(file.statements.filter((node) => ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)).map((node) => node.name.text));
   const typeBindings = new Set(file.statements.filter((node) => ts.isImportDeclaration(node) && isTypeOnlyDeclaration(node)).flatMap(importedLocals));
-  const isType = (name) => types.has(name) || typeBindings.has(name);
+  // A const and a type under one name (a schema and its inferred type) is a value.
+  const values = new Set(
+    file.statements.flatMap((node) => {
+      if (ts.isVariableStatement(node)) return node.declarationList.declarations.map((item) => item.name.text);
+      return ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node) || ts.isEnumDeclaration(node) ? [node.name?.text] : [];
+    }),
+  );
+  const isType = (name) => !values.has(name) && (types.has(name) || typeBindings.has(name));
   const special = new Map();
   for (const node of file.statements) {
     if (ts.isExportAssignment(node)) {

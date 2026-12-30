@@ -42,20 +42,27 @@ const scriptOnly = (path, text) => {
   return out + text.slice(at).replace(/[^\n]/g, ' ');
 };
 
+// A text as the file at this path would be read: a version of it that is not on the disk too.
+export const parseText = (path, raw) => {
+  const embedded = EMBEDDED_FILE.test(path);
+  return ts.createSourceFile(path, embedded ? scriptOnly(path, raw) : raw, ts.ScriptTarget.Latest, true, embedded ? ts.ScriptKind.TS : kindOf(path));
+};
+
 export const createSources = (root) => {
   const cache = new Map();
   return (path) => {
-    if (!cache.has(path)) {
-      const raw = readFileSync(join(root, path), 'utf8');
-      const embedded = EMBEDDED_FILE.test(path);
-      const text = embedded ? scriptOnly(path, raw) : raw;
-      cache.set(path, ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, embedded ? ts.ScriptKind.TS : kindOf(path)));
-    }
+    if (!cache.has(path)) cache.set(path, parseText(path, readFileSync(join(root, path), 'utf8')));
     return cache.get(path);
   };
 };
 
 export const lineOf = (source, node) => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+
+// The first JSX element inside a node, undefined without one.
+export const firstJsx = (node) => {
+  const visit = (child) => (ts.isJsxElement(child) || ts.isJsxSelfClosingElement(child) || ts.isJsxFragment(child) ? child : ts.forEachChild(child, visit));
+  return ts.forEachChild(node, visit);
+};
 
 export const hasModifier = (node, kind) => node.modifiers?.some((modifier) => modifier.kind === kind) ?? false;
 
@@ -180,7 +187,7 @@ const isModuleCall = (source, node) =>
   ts.isStringLiteral(node.arguments[0]) &&
   (node.expression.kind === ts.SyntaxKind.ImportKeyword || MODULE_CALL.test(node.expression.getText(source)));
 
-const bindingNames = (name) =>
+export const bindingNames = (name) =>
   ts.isIdentifier(name)
     ? [name.text]
     : name.elements.flatMap((element) => (ts.isOmittedExpression(element) ? [] : bindingNames(element.name)));

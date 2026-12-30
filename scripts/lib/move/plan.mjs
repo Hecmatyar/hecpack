@@ -2,7 +2,8 @@
 // when it no longer points at the same path from the importer's new folder, it is rewritten. An alias
 // specifier (tsconfig paths, a workspace deep import) is rewritten when its target moved or the importer
 // left the alias's reach: through an alias again when one reaches, else relatively. A link whose ends now
-// land in different packages is a crossing, left to crossProject.mjs.
+// land in different packages is a crossing, left to crossProject.mjs; a relative one that crossed already (a test's
+// deliberate deep import) stays relative and is only pointed again.
 
 import { posix } from 'node:path';
 import { importsOf } from '../code/source.mjs';
@@ -29,7 +30,8 @@ export const planEdits = ({ tree, source, mapPath, layout, files }) => {
         const newTarget = mapPath(target) ?? target;
         // Unchanged links, and links between files that moved together.
         if (pointsAt(newPath, entry.specifier) === newTarget) continue;
-        if (layout.projectOf(newTarget) !== layout.projectOf(newPath)) {
+        const crossed = layout.projectOf(target) !== layout.projectOf(path);
+        if (layout.projectOf(newTarget) !== layout.projectOf(newPath) && !crossed) {
           crossings.push({ path, newPath, entry, target, newTarget });
         } else {
           edits.push(specifierEdit(path, entry, relativeSpecifier(newPath, newTarget, entry.specifier)));

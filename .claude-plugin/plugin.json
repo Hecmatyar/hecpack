@@ -1,6 +1,6 @@
 {
   "name": "hecpack",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "A development workflow for Claude Code that adapts to your stack: any language, React and its relatives first. Task triage, a builder that codes each task in its own context, reviewer, thinker and design agents, rules loaded per task, guards before builds, deploys and destructive git, validation narrowed to what a change reaches, architecture checks, per-folder recipes, a backlog, handoff across compactions, usage and cost pages. The coding and reviewing roles can run as Code Mode panes in herdr or tmux. /hecpack:preview shows the setup without touching the project; /hecpack:init sets it up through a short guided choice.",
   "author": {
     "name": "hecmatyar"

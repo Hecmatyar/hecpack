@@ -2,7 +2,7 @@
 // SubagentStop (hecpack:designer): the report of a design pass ends with `Checklist: checked <lines or
 // areas> — <result>` (agents/designer.md); without that line the designer goes back to run the checklist
 // and report again, once (a second stop passes). A project without .claude/hecpack/config.json is not set
-// up by hecpack: the hook stays silent. Ported from the HIG check of the Wayfarer project.
+// up by hecpack: the hook stays silent.
 
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';

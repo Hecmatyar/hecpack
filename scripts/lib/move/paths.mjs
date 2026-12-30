@@ -4,6 +4,7 @@
 
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join, posix } from 'node:path';
+import { createSources, firstJsx, lineOf } from '../code/source.mjs';
 import { SCRIPT_FILE, within } from '../layout.mjs';
 
 const TEST_SUFFIX = /\.(?:test|spec|integration|stories|story)$/;
@@ -12,6 +13,9 @@ const DENSITY = /@\d+(?:\.\d+)?x$/;
 const FOREIGN = new Set(['node_modules', '.git', '.next', '.expo', '.turbo', '.nx', 'Pods', '__pycache__', '.venv', 'venv']);
 // ./foo.js names foo.ts under the NodeNext convention, so a moved .ts file is also mapped by its .js name.
 const JS_FOR_TS = { '.ts': ['.js'], '.tsx': ['.jsx', '.js'], '.mts': ['.mjs'], '.cts': ['.cjs'] };
+// Route folders whose (group) folders leave no segment in the address: the app routers of Next and Expo, SvelteKit
+// and TanStack routes.
+const GROUPED_ROUTES = /(?:^|\/)(?:app|src\/routes)$/;
 
 // A move that must not happen: nothing is written, exit code 2.
 export class Refusal extends Error {}
@@ -36,8 +40,10 @@ export const createMapPath = (moves, layout) => {
       exact.set(from.replace(SCRIPT_FILE, ''), to.replace(SCRIPT_FILE, ''));
       exact.set(module(from), module(to));
       const extension = posix.extname(from);
+      const newExtension = posix.extname(to);
       for (const js of JS_FOR_TS[extension] ?? []) {
-        if (to.endsWith(extension)) exact.set(from.slice(0, -extension.length) + js, to.slice(0, -extension.length) + js);
+        const newJs = newExtension === extension ? js : JS_FOR_TS[newExtension]?.at(-1);
+        if (newJs) exact.set(from.slice(0, -extension.length) + js, to.slice(0, -newExtension.length) + newJs);
       }
       // ./icons points at icons/index.ts.
       if (module(from).endsWith('/index') && module(to).endsWith('/index')) exact.set(posix.dirname(from), posix.dirname(to));
@@ -55,7 +61,8 @@ const expandMove = ({ root, tree, layout, pair, routes }) => {
   const from = normalize(pair.from);
   const to = normalize(pair.to);
   if (from === to) throw new Refusal(`${from} → ${to} moves nothing`);
-  for (const path of [from, to]) checkPlace(layout, path, routes);
+  for (const path of [from, to]) checkPlace(layout, path);
+  if (!routes) checkRoutes(layout, from, to);
   checkParents(root, to);
   if (tree.dirs.has(from)) {
     if (within(to, from)) throw new Refusal(`${to} is inside ${from}`);
@@ -76,11 +83,15 @@ const expandMove = ({ root, tree, layout, pair, routes }) => {
   });
   if (!names.length) throw new Refusal(`no such file or folder: ${from}`);
   const newBase = splitName(posix.basename(to), asset, layout.platforms).base;
-  const suffix = posix.basename(from).slice(base.length);
+  const name = posix.basename(from);
+  const suffix = name.slice(base.length);
   const newSuffix = posix.basename(to).slice(newBase.length);
-  if (newSuffix && newSuffix !== suffix) {
-    throw new Refusal(`${to} changes the suffix '${suffix}' of ${from}; keep it or give the new name alone`);
+  // The named file alone may change its own suffix (ownSuffixChange); its group keeps theirs.
+  const resuffixed = newSuffix !== suffix && siblings.includes(name) && ownSuffixChange(suffix, newSuffix, layout.platforms);
+  if (newSuffix && newSuffix !== suffix && !resuffixed) {
+    throw new Refusal(`${to} changes the suffix '${suffix}' of ${from}; keep it, give the new name alone, or change only .ts ↔ .tsx, .js ↔ .jsx or the platform of a test`);
   }
+  if (resuffixed && suffix.endsWith('.tsx') && newSuffix.endsWith('.ts')) checkNoJsx(root, from);
   // <to> names the moved file itself, never a folder to put it in.
   if (pair.to.endsWith('/') || isDirectory(join(root, to))) {
     throw new Refusal(`${to} is a folder; give the full new path, e.g. ${to}/${posix.basename(from)}`);
@@ -88,13 +99,16 @@ const expandMove = ({ root, tree, layout, pair, routes }) => {
   checkFree(root, from, to);
   const newDir = posix.dirname(to);
   const prefix = (folder) => (folder === '.' ? '' : `${folder}/`);
-  const files = names.map((name) => [`${prefix(dir)}${name}`, `${prefix(newDir)}${newBase}${name.slice(base.length)}`]);
+  const files = names
+    .map((other) => [`${prefix(dir)}${other}`, `${prefix(newDir)}${newBase}${resuffixed && other === name ? newSuffix : other.slice(base.length)}`])
+    // Resuffixed in place: the rest of its group stays.
+    .filter(([path, newPath]) => path !== newPath);
   checkEntries(layout, files);
   for (const [path, newPath] of files) checkFree(root, path, newPath);
   return { kind: 'group', from: `${prefix(dir)}${base}`, to: `${prefix(newDir)}${newBase}`, files };
 };
 
-const checkPlace = (layout, path, routes) => {
+const checkPlace = (layout, path) => {
   if (path === '.' || path === '') throw new Refusal('the repository root does not move');
   if (path === '..' || path.startsWith('../') || posix.isAbsolute(path)) throw new Refusal(`${path} is outside the repository`);
   const foreign = path.split('/').find((segment) => FOREIGN.has(segment));
@@ -104,12 +118,25 @@ const checkPlace = (layout, path, routes) => {
     throw new Refusal(`${path} is a package root: moving a package changes the workspace config, do it by hand`);
   }
   if (path === (project === '.' ? 'src' : `${project}/src`)) throw new Refusal(`${path} is a source root`);
-  if (!routes) {
+};
+
+// Routes are URLs: one moves only between route groups, which its address does not show.
+const checkRoutes = (layout, from, to) => {
+  for (const path of [from, to]) {
     const route = layout.routes.find((dir) => within(path, dir) || within(dir, path));
-    if (route) {
-      throw new Refusal(`${path} touches the route folder ${route}: its file paths are URLs; pass --routes once the user agreed to change them`);
-    }
+    if (!route) continue;
+    const address = (side) => side.slice(route.length).replace(SCRIPT_FILE, '').split('/').filter((segment) => !/^\(.*\)$/.test(segment)).join('/');
+    const inside = (side) => side !== route && within(side, route);
+    if (GROUPED_ROUTES.test(route) && inside(from) && inside(to) && address(from) === address(to)) continue;
+    throw new Refusal(`${path} touches the route folder ${route}: its file paths are URLs; pass --routes once the user agreed to change them`);
   }
+};
+
+// A .ts file cannot hold JSX: a .tsx file switches to .ts only once it has none.
+const checkNoJsx = (root, path) => {
+  const file = createSources(root)(path);
+  const jsx = firstJsx(file);
+  if (jsx) throw new Refusal(`${path}:${lineOf(file, jsx)} still has JSX, which a .ts file cannot hold; keep .tsx`);
 };
 
 // A file an alias or a package manifest names stays: those configs are not rewritten.
@@ -152,6 +179,16 @@ const checkApart = (moves) => {
       if (collision) throw new Refusal(`moves collide at ${collision}`);
     }),
   );
+};
+
+// A suffix the named file may change alone: its extension when it gains or loses JSX, and a test its platform segment
+// (Foo.test.tsx → Foo.ios.test.tsx once it tests Foo.ios.tsx).
+const ownSuffixChange = (suffix, newSuffix, platforms) => {
+  const parts = new RegExp(`^(?:\\.(${platforms.join('|') || '(?!)'}))?(\\.(?:test|spec|integration))?\\.([jt])sx?$`);
+  const old = parts.exec(suffix);
+  const next = parts.exec(newSuffix);
+  if (!old || !next || old[2] !== next[2] || old[3] !== next[3]) return false;
+  return old[1] === next[1] || !!old[2];
 };
 
 // The files of a group share base and kind and differ only after the base:

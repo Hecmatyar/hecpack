@@ -101,6 +101,7 @@ export const createNames = ({ graph, layout, tree, facts, files }) => {
   return {
     at,
     local,
+    resolve: (path, name) => resolve(path, name),
     isRoot: (path) => roots.has(path),
     isTouched: (path) => touched.has(path),
     isUsed: (path, name) => used.has(keyOf(path, name)),
